@@ -1,9 +1,9 @@
-@* "LXC containers" window: the list and the terminal of a container follow one another without leaving the window. *@
+@* "LXC containers" window: the list, the page of a container and its terminal follow one another without leaving the window. *@
 <CascadingValue Value="nav" IsFixed="true">
     <div class="desk-body" style="height:100%">
-        @if (terminal is not null)
+        @if (container is not null)
         {
-            <DynamicComponent @key="@("terminal:" + terminal)" Type="typeof(LxcTerminal)" Parameters="@(new Dictionary<string, object> { ["Name"] = terminal })" />
+            <DynamicComponent @key="@((terminal ? "terminal:" : "detail:") + container)" Type="@(terminal ? typeof(LxcTerminal) : typeof(LxcContainerPage))" Parameters="@(new Dictionary<string, object> { ["Name"] = container })" />
         }
         else
         {
@@ -13,8 +13,9 @@
 </CascadingValue>
 
 @code {
-    string? terminal;
+    string? container;
+    bool terminal;
     LxcNav nav = default!;
 
-    protected override void OnInitialized() => nav = new LxcNav(n => { terminal = n; StateHasChanged(); });
+    protected override void OnInitialized() => nav = new LxcNav((name, shell) => { (container, terminal) = (name, shell); StateHasChanged(); });
 }

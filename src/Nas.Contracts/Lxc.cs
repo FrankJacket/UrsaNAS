@@ -26,8 +26,20 @@ public sealed record LxcImage(string Distribution, string Release);
 public sealed record CreateLxcRequest(string Name, string Distribution, string Release, bool Privileged = false, string? Bridge = null,
     string? StorageDir = null, string? Pool = null);
 
+/// <summary>The settings of a container that can be changed after its creation. Null means no limit.</summary>
+/// <param name="Autostart">Started when the NAS starts.</param>
+/// <param name="Bridge">Empty for the private LXC network (NAT), otherwise the host bridge; null when the container has no network card.</param>
+/// <param name="SizeGb">Maximum size of the container's files: only for a container UrsaNAS put in its own ZFS dataset.</param>
+public sealed record LxcSettings(bool Autostart, int? MemoryMb, int? Cpus, string? Bridge, int? SizeGb);
+
+/// <param name="Managed">Created by UrsaNAS. The settings of other containers are shown but never changed.</param>
+/// <param name="Mac">Address of the network card, kept when the network changes.</param>
+public sealed record LxcDetail(LxcContainer Container, bool Managed, LxcSettings Settings, string? Mac, int HostCpus, int HostMemoryMb);
+
 public static class LxcRules
 {
+    public const int MinMemoryMb = 64, MaxMemoryMb = 4 * 1024 * 1024, MaxCpus = 512, MaxSizeGb = 1024 * 1024;
+
     /// <summary>The private network of the LXC package: NAT, with its own DHCP and DNS.</summary>
     public const string NatBridge = "lxcbr0";
 
@@ -48,6 +60,14 @@ public static class LxcRules
         distribution is not null && release is not null && Distribution.IsMatch(distribution) && Release.IsMatch(release);
 
     public static string? ValidateName(string? name) => IsName(name) ? null : Msg.F("Invalid container name.");
+
+    public static string? ValidateSettings(LxcSettings s)
+    {
+        if (s.MemoryMb is < MinMemoryMb or > MaxMemoryMb) return Msg.F("The memory limit must be {0} MB or more.", MinMemoryMb);
+        if (s.Cpus is < 1 or > MaxCpus) return Msg.F("The processor limit must be 1 or more.");
+        if (s.SizeGb is < 1 or > MaxSizeGb) return Msg.F("The maximum size must be 1 GB or more.");
+        return Rules.ValidateBridge(s.Bridge);
+    }
 
     public static string? ValidateCreate(CreateLxcRequest r)
     {

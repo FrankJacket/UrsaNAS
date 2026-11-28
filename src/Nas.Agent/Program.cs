@@ -319,6 +319,9 @@ public partial class Program
         app.MapPost("/lxc/containers", (CreateLxcRequest r, LxcService l) =>
             Read(async () => { await l.CreateAsync(r); return Results.NoContent(); }));
         app.MapGet("/lxc/images", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ImagesAsync(ct))));
+        app.MapGet("/lxc/containers/{name}", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.DetailAsync(name, ct))));
+        app.MapPut("/lxc/containers/{name}/settings", (string name, LxcSettings s, LxcService l) =>
+            Read(async () => { await l.SaveSettingsAsync(name, s); return Results.NoContent(); }));
         app.MapPost("/lxc/containers/{name}/{action}", (string name, string action, LxcService l, CancellationToken ct) =>
             Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>

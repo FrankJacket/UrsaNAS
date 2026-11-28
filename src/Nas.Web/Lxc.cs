@@ -23,6 +23,13 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), label, name);
     }
 
+    public async Task SaveSettingsAsync(string name, LxcSettings s)
+    {
+        if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateSettings(s)) is { } e) throw new AgentException(e);
+        await agent.SaveLxcSettingsAsync(name, s);
+        await repo.AuditAsync(await ActorAsync(), "LXC container settings changed", name);
+    }
+
     public async Task CreateAsync(CreateLxcRequest r)
     {
         if (LxcRules.ValidateCreate(r) is { } e) throw new AgentException(e);

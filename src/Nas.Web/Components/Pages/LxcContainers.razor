@@ -34,7 +34,7 @@ else if (status is not null)
             <MudTh>@L["Name"]</MudTh><MudTh>@L["Status"]</MudTh><MudTh>@L["Isolation"]</MudTh><MudTh>@L["Network"]</MudTh><MudTh>@L["Addresses"]</MudTh><MudTh>@L["Storage location"]</MudTh><MudTh></MudTh>
         </HeaderContent>
         <RowTemplate>
-            <MudTd><b>@context.Name</b></MudTd>
+            <MudTd><MudLink Href="@(Nav is null ? "/lxc/container/" + Uri.EscapeDataString(context.Name) : null)" OnClick="@(() => Nav?.ShowDetail(context.Name))"><b>@context.Name</b></MudLink></MudTd>
             <MudTd><MudChip T="string" Size="Size.Small" Color="@StateColor(context.State)">@context.State</MudChip></MudTd>
             <MudTd>
                 @if (context.Privileged)

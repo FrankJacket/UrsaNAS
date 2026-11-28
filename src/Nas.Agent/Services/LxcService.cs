@@ -6,30 +6,88 @@ using Nas.Contracts;
 namespace Nas.Agent.Services;
 
 /// <summary>What UrsaNAS reads in the configuration file of a container.</summary>
-public sealed record LxcConfig(bool Privileged, string? Link, string RootFs, string? Dataset);
+/// <param name="Managed">The container was created by UrsaNAS.</param>
+/// <param name="StartAuto">LXC's own start at boot (<c>lxc.start.auto</c>), which UrsaNAS does not use.</param>
+public sealed record LxcConfig(bool Privileged, string? Link, string RootFs, string? Dataset,
+    bool Managed = false, string? Mac = null, int? MemoryMb = null, int? Cpus = null, bool StartAuto = false);
 
 public static class LxcParser
 {
     /// <summary>The comment that records the ZFS dataset UrsaNAS created for a container. LXC ignores it.</summary>
     public const string DatasetMarker = "# ursanas.dataset =";
 
+    /// <summary>The comment that marks a container as created by UrsaNAS: only those have settings.</summary>
+    public const string ManagedMarker = "# ursanas.managed = true";
+
+    public const string MemoryKey = "lxc.cgroup2.memory.max", SwapKey = "lxc.cgroup2.memory.swap.max", CpuKey = "lxc.cgroup2.cpu.max",
+        LinkKey = "lxc.net.0.link", StartAutoKey = "lxc.start.auto";
+
     public static LxcConfig Config(IEnumerable<string> lines)
     {
-        var mapped = false;
-        string? link = null, dataset = null;
+        bool mapped = false, managed = false, startAuto = false;
+        string? link = null, dataset = null, mac = null;
+        int? memory = null, cpus = null;
         var rootfs = "";
         foreach (var raw in lines)
         {
             var line = raw.Trim();
             if (line.StartsWith(DatasetMarker, StringComparison.Ordinal)) { dataset = line[DatasetMarker.Length..].Trim(); continue; }
-            var eq = line.IndexOf('=');
-            if (eq <= 0 || line[0] == '#') continue;
-            var (key, value) = (line[..eq].Trim(), line[(eq + 1)..].Trim());
+            if (line == ManagedMarker) { managed = true; continue; }
+            if (Split(line) is not var (key, value)) continue;
             if (key == "lxc.idmap") mapped = true;
-            else if (key == "lxc.net.0.link") link = value;
+            else if (key == LinkKey) link = value;
+            else if (key == "lxc.net.0.hwaddr") mac = value;
+            else if (key == MemoryKey) memory = MemoryMb(value);
+            else if (key == CpuKey) cpus = Cpus(value);
+            else if (key == StartAutoKey) startAuto = value == "1";
             else if (key == "lxc.rootfs.path") rootfs = value[(value.IndexOf(':') + 1)..]; // "dir:/path" or "/path"
         }
-        return new LxcConfig(!mapped, link, rootfs, dataset);
+        // Containers made by the first version have no marker of their own; the dataset marker proves the same thing.
+        return new LxcConfig(!mapped, link, rootfs, dataset, managed || dataset is not null, mac, memory, cpus, startAuto);
+    }
+
+    static (string Key, string Value)? Split(string line)
+    {
+        var eq = line.IndexOf('=');
+        return eq <= 0 || line[0] == '#' ? null : (line[..eq].Trim(), line[(eq + 1)..].Trim());
+    }
+
+    /// <summary>A cgroup memory limit ("max", bytes, or a number followed by K, M or G), in MB, rounded up; null without a limit.</summary>
+    public static int? MemoryMb(string value)
+    {
+        if (value.Length == 0) return null;
+        long unit = char.ToUpperInvariant(value[^1]) switch { 'K' => 1L << 10, 'M' => 1L << 20, 'G' => 1L << 30, _ => 1 };
+        var digits = unit == 1 ? value : value[..^1];
+        if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n > long.MaxValue / unit - 1) return null;
+        return (int)Math.Min(int.MaxValue, (n * unit + (1 << 20) - 1) >> 20);
+    }
+
+    /// <summary>A cgroup processor limit ("quota period"), as a number of processors, rounded up; null without a limit.</summary>
+    public static int? Cpus(string value)
+    {
+        var f = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (f.Length == 0 || !long.TryParse(f[0], NumberStyles.None, CultureInfo.InvariantCulture, out var quota)) return null;
+        long period = 100_000;
+        if (f.Length > 1 && !long.TryParse(f[1], NumberStyles.None, CultureInfo.InvariantCulture, out period)) return null;
+        return period <= 0 ? null : (int)Math.Clamp((quota + period - 1) / period, 1, int.MaxValue);
+    }
+
+    /// <summary>
+    /// The configuration with one key set to a value, or removed (null). The first line of the key keeps its place, its other
+    /// lines go (the last one would win), and every other line is kept as it is.
+    /// </summary>
+    public static List<string> Set(IEnumerable<string> lines, string key, string? value)
+    {
+        var result = new List<string>();
+        var done = false;
+        foreach (var line in lines)
+        {
+            if (Split(line.Trim()) is not var (k, _) || k != key) { result.Add(line); continue; }
+            if (!done && value is not null) result.Add(key + " = " + value);
+            done = true;
+        }
+        if (!done && value is not null) result.Add(key + " = " + value);
+        return result;
     }
 
     /// <summary>Output of <c>lxc-info -iH</c>: one address per line. Link-local addresses are left out.</summary>
@@ -53,6 +111,7 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
     public const string Folder = "ursanas-lxc";
 
     readonly SemaphoreSlim _gate = new(1, 1); // creations and deletions; starting and stopping do not wait for a download
+    readonly SemaphoreSlim _configGate = new(1, 1); // changes of an existing container; saving settings does not wait for a download
 
     bool Fake => cfg["URSANAS_FAKE"] == "1";
     public static string FakeRoot => Path.Combine(Path.GetTempPath(), "ursanas-fake-lxc").Replace((char)92, (char)47);
@@ -61,6 +120,7 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
     string SubUid => cfg["Lxc:SubUid"] ?? (Fake ? Path.Combine(FakeRoot, ".subuid") : "/etc/subuid");
     string SubGid => cfg["Lxc:SubGid"] ?? (Fake ? Path.Combine(FakeRoot, ".subgid") : "/etc/subgid");
     string NetDir => cfg["Vm:NetDir"] ?? "/sys/class/net";
+    string UnitDir => cfg["Lxc:UnitDir"] ?? (Fake ? FakeRoot + "/.units" : "/etc/systemd/system");
 
     // ---- State
 
@@ -90,10 +150,183 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
                 if (r.ExitCode == 0) addresses = LxcParser.Addresses(r.StdOut);
             }
             var c = ReadConfig(name);
-            var bridge = c.Link is null ? null : c.Link == LxcRules.NatBridge ? "" : c.Link;
-            list.Add(new LxcContainer(name, state, c.Privileged, bridge, addresses, c.RootFs, c.Dataset));
+            list.Add(new LxcContainer(name, state, c.Privileged, Bridge(c), addresses, c.RootFs, c.Dataset));
         }
         return list;
+    }
+
+    static string? Bridge(LxcConfig c) => c.Link is null ? null : c.Link == LxcRules.NatBridge ? "" : c.Link;
+
+    public async Task<LxcDetail> DetailAsync(string name, CancellationToken ct = default)
+    {
+        await RequireAsync(name, ct);
+        var state = await StateAsync(name, ct);
+        IReadOnlyList<string> addresses = [];
+        if (state == "running")
+        {
+            var r = await run.RunAsync("lxc-info", ["-n", name, "-iH"], ct: ct);
+            if (r.ExitCode == 0) addresses = LxcParser.Addresses(r.StdOut);
+        }
+        var c = ReadConfig(name);
+        var settings = new LxcSettings(await AutostartAsync(name, c, ct), c.MemoryMb, c.Cpus, Bridge(c), await SizeGbAsync(name, c, ct));
+        var memory = (int)Math.Min(int.MaxValue, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >> 20);
+        return new LxcDetail(new LxcContainer(name, state, c.Privileged, Bridge(c), addresses, c.RootFs, c.Dataset),
+            c.Managed, settings, c.Mac, Environment.ProcessorCount, memory);
+    }
+
+    async Task RequireAsync(string name, CancellationToken ct)
+    {
+        if (LxcRules.ValidateName(name) is { } e) throw new OperationException(e);
+        if (!(await NamesAsync(ct)).Contains(name)) throw new OperationException(Msg.F("The container “{0}” does not exist.", name));
+    }
+
+    static string Unit(string name) => "lxc@" + name + ".service";
+
+    // Either our way (the systemd unit is enabled) or LXC's own, set by hand in the configuration.
+    async Task<bool> AutostartAsync(string name, LxcConfig c, CancellationToken ct) =>
+        c.StartAuto || await UnitEnabledAsync(name, ct);
+
+    async Task<bool> UnitEnabledAsync(string name, CancellationToken ct) =>
+        (await run.RunAsync("systemctl", ["is-enabled", Unit(name)], ct: ct)).StdOut.Trim() == "enabled";
+
+    async Task<int?> SizeGbAsync(string name, LxcConfig c, CancellationToken ct)
+    {
+        if (c.Dataset is not { } ds || !IsOwnDataset(ds, name)) return null;
+        var text = (await Ok("zfs", ["get", "-H", "-p", "-o", "value", "refquota", ds], "Reading the dataset", ct)).Trim();
+        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) && bytes > 0
+            ? (int)Math.Min(int.MaxValue, (bytes + (1L << 30) - 1) >> 30) : null;
+    }
+
+    // ---- Settings
+
+    /// <summary>
+    /// Start at boot and the maximum size apply at once; memory, processors and network only to a stopped container. What is
+    /// not changed is left exactly as it is written.
+    /// </summary>
+    public async Task SaveSettingsAsync(string name, LxcSettings s)
+    {
+        if (LxcRules.ValidateSettings(s) is { } e) throw new OperationException(e);
+        await _configGate.WaitAsync();
+        try { await SaveSettingsCoreAsync(name, s); }
+        finally { _configGate.Release(); }
+    }
+
+    async Task SaveSettingsCoreAsync(string name, LxcSettings s)
+    {
+        var ct = CancellationToken.None; // saving is not abandoned halfway
+        await RequireAsync(name, ct);
+        var c = ReadConfig(name);
+        if (!c.Managed) throw new OperationException(Msg.F("UrsaNAS did not create the container “{0}”: its settings are not changed here.", name));
+
+        var memory = s.MemoryMb != c.MemoryMb;
+        var cpus = s.Cpus != c.Cpus;
+        var network = s.Bridge is not null && c.Link is not null && s.Bridge != Bridge(c);
+        if ((memory || cpus || network) && await StateAsync(name, ct) != "stopped")
+            throw new OperationException(Msg.F("Stop the container before changing its memory, processors or network."));
+        var link = c.Link;
+        if (network)
+        {
+            var status = await StatusAsync(ct);
+            if (s.Bridge!.Length == 0)
+            {
+                if (!status.Nat) throw new OperationException(Msg.F("The private LXC network (lxcbr0) is not running on the NAS."));
+                link = LxcRules.NatBridge;
+            }
+            else
+            {
+                if (!status.Bridges.Contains(s.Bridge)) throw new OperationException(Msg.F("The network bridge “{0}” does not exist.", s.Bridge));
+                link = s.Bridge;
+            }
+        }
+
+        // The size first: ZFS may refuse it (smaller than what is used), and then nothing else has changed.
+        if (s.SizeGb != await SizeGbAsync(name, c, ct))
+        {
+            if (c.Dataset is not { } ds || !IsOwnDataset(ds, name))
+                throw new OperationException(Msg.F("A maximum size can only be set for a container in its own ZFS dataset."));
+            var quota = s.SizeGb is { } gb ? gb.ToString(CultureInfo.InvariantCulture) + "G" : "none";
+            await Ok("zfs", ["set", "refquota=" + quota, ds], "Setting the maximum size", ct);
+        }
+
+        var lines = (await File.ReadAllLinesAsync(ConfigFile(name), ct)).ToList();
+        var changed = false;
+        if (memory)
+        {
+            lines = LxcParser.Set(lines, LxcParser.MemoryKey, s.MemoryMb is { } mb ? mb.ToString(CultureInfo.InvariantCulture) + "M" : null);
+            // Without this, a container over its limit would go on in swap.
+            lines = LxcParser.Set(lines, LxcParser.SwapKey, s.MemoryMb is null ? null : "0");
+            changed = true;
+        }
+        if (cpus)
+        {
+            lines = LxcParser.Set(lines, LxcParser.CpuKey, s.Cpus is { } n ? (n * 100_000).ToString(CultureInfo.InvariantCulture) + " 100000" : null);
+            changed = true;
+        }
+        if (network) { lines = LxcParser.Set(lines, LxcParser.LinkKey, link); changed = true; }
+
+        var enabled = await UnitEnabledAsync(name, ct);
+        // LXC's own start at boot would start the container a second way: our unit replaces it, or nothing does.
+        if (c.StartAuto && (!s.Autostart || !enabled)) { lines = LxcParser.Set(lines, LxcParser.StartAutoKey, null); changed = true; }
+        if (changed) WriteConfig(name, lines);
+
+        if (s.Autostart) await EnableAutostartAsync(name, c.RootFs, enabled, ct);
+        else
+        {
+            if (enabled) await Ok("systemctl", ["disable", Unit(name)], "Setting up the start at boot", ct);
+            await RemoveDropInAsync(name, ct);
+        }
+    }
+
+    /// <summary>Replaces the configuration at once, keeping the previous one next to it and the file's own permissions.</summary>
+    void WriteConfig(string name, IReadOnlyList<string> lines)
+    {
+        var config = ConfigFile(name);
+        var temp = config + ".ursanas-new";
+        File.Copy(config, config + ".ursanas-bak", true);
+        File.Copy(config, temp, true);
+        File.WriteAllText(temp, string.Join('\n', lines) + "\n");
+        File.Move(temp, config, true);
+    }
+
+    string DropInDir(string name) => UnitDir + "/" + Unit(name) + ".d";
+    string DropInFile(string name) => DropInDir(name) + "/ursanas.conf";
+
+    /// <summary>
+    /// What the lxc@ unit of this container waits for at boot: the host bridges (the LXC unit only waits for lxcbr0) and the
+    /// disk that holds its files (a disk mounted with "nofail" is not waited for otherwise).
+    /// </summary>
+    public static string DropIn(string rootfs)
+    {
+        var path = rootfs.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%");
+        return "# Written by UrsaNAS: at boot, the container waits for its network and its storage.\n"
+            + "[Unit]\n"
+            + "Wants=network-online.target\n"
+            + "After=network-online.target openvswitch-switch.service networking.service zfs-mount.service\n"
+            + (rootfs.StartsWith('/') && !rootfs.Any(char.IsControl) ? $"RequiresMountsFor=\"{path}\"\n" : "");
+    }
+
+    async Task EnableAutostartAsync(string name, string rootfs, bool enabled, CancellationToken ct)
+    {
+        var content = DropIn(rootfs);
+        var file = DropInFile(name);
+        if (!File.Exists(file) || await File.ReadAllTextAsync(file, ct) != content)
+        {
+            Directory.CreateDirectory(DropInDir(name));
+            await File.WriteAllTextAsync(file, content, ct);
+            // The agent's umask hides new files from other accounts; unit files are meant to be readable.
+            await Ok("chmod", ["0755", DropInDir(name)], "Setting up the start at boot", ct);
+            await Ok("chmod", ["0644", file], "Setting up the start at boot", ct);
+            await Ok("systemctl", ["daemon-reload"], "Setting up the start at boot", ct);
+        }
+        if (!enabled) await Ok("systemctl", ["enable", Unit(name)], "Setting up the start at boot", ct);
+    }
+
+    async Task RemoveDropInAsync(string name, CancellationToken ct)
+    {
+        if (!File.Exists(DropInFile(name))) return;
+        File.Delete(DropInFile(name));
+        try { Directory.Delete(DropInDir(name)); } catch (IOException) { } // other files may have been added by hand
+        await Ok("systemctl", ["daemon-reload"], "Setting up the start at boot", ct);
     }
 
     async Task<IReadOnlyList<string>> NamesAsync(CancellationToken ct) =>
@@ -139,7 +372,14 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
             // --nokill: a container that does not stop in time is left running, so that "Power off" stays the user's choice.
             case "shutdown": await Ok("lxc-stop", ["-n", name, "-t", "60", "--nokill"], "Shutting the container down", ct); break;
             case "stop": await Ok("lxc-stop", ["-n", name, "-k"], "Powering the container off", ct); break;
-            case "remove": await Gated(() => RemoveAsync(name)); break;
+            case "remove":
+                await Gated(async () =>
+                {
+                    await _configGate.WaitAsync();
+                    try { await RemoveAsync(name); }
+                    finally { _configGate.Release(); }
+                });
+                break;
         }
     }
 
@@ -169,7 +409,10 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
         if (await StateAsync(name, ct) != "stopped") throw new OperationException(Msg.F("Stop the container before deleting it."));
         var config = ReadConfig(name);
         await Ok("lxc-destroy", ["-n", name], "Deleting the container", ct);
-        await run.RunAsync("systemctl", ["reset-failed", "lxc@" + name + ".service"], ct: ct);
+        // Nothing must be left that would start, or hold back, a later container of the same name.
+        if (await UnitEnabledAsync(name, ct)) await run.RunAsync("systemctl", ["disable", Unit(name)], ct: ct);
+        await RemoveDropInAsync(name, ct);
+        await run.RunAsync("systemctl", ["reset-failed", Unit(name)], ct: ct);
         // Only a dataset that has the exact shape UrsaNAS creates for this container is destroyed, without -r.
         if (config.Dataset is { } ds && IsOwnDataset(ds, name))
             await Ok("zfs", ["destroy", ds], "Deleting the container's dataset", ct);
@@ -250,7 +493,8 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
                 await run.RunAsync("lxc-destroy", ["-n", r.Name], ct: ct);
                 throw;
             }
-            if (dataset is not null) await File.AppendAllTextAsync(ConfigFile(r.Name), $"\n{LxcParser.DatasetMarker} {dataset}\n", ct);
+            var markers = "\n" + LxcParser.ManagedMarker + "\n" + (dataset is null ? "" : $"{LxcParser.DatasetMarker} {dataset}\n");
+            await File.AppendAllTextAsync(ConfigFile(r.Name), markers, ct);
         }
         catch
         {

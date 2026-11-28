@@ -45,7 +45,7 @@ public class LxcRulesTests
     {
         var c = LxcParser.Config(["# comment = x", "lxc.idmap = u 0 1000000 65536", "lxc.net.0.link = lxcbr0",
             "lxc.rootfs.path = dir:/tank/ursanas-lxc/web/rootfs", "# ursanas.dataset = tank/ursanas-lxc/web"]);
-        Assert.Equal(new LxcConfig(false, "lxcbr0", "/tank/ursanas-lxc/web/rootfs", "tank/ursanas-lxc/web"), c);
+        Assert.Equal(new LxcConfig(false, "lxcbr0", "/tank/ursanas-lxc/web/rootfs", "tank/ursanas-lxc/web", Managed: true), c);
         Assert.Equal(new LxcConfig(true, null, "/var/lib/lxc/x/rootfs", null), LxcParser.Config(["lxc.rootfs.path = /var/lib/lxc/x/rootfs"]));
     }
 
@@ -93,6 +93,8 @@ public class LxcServiceTests : IDisposable
     string _state = "STOPPED";
     string _createdConfig = "";
     bool _createFails;
+    bool _unitEnabled, _quotaFails;
+    string _quota = "0"; // refquota in bytes, as "zfs get -p" prints it
 
     string LxcPath => _dir + "/lxc";
     string SubUid => _dir + "/subuid";
@@ -111,6 +113,7 @@ public class LxcServiceTests : IDisposable
             ["Lxc:DefaultConf"] = _dir + "/default.conf",
             ["Lxc:SubUid"] = SubUid,
             ["Lxc:SubGid"] = SubGid,
+            ["Lxc:UnitDir"] = _dir + "/units",
             ["Vm:NetDir"] = _dir + "/net",
             ["Backup:Roots:0"] = _dir + "/mnt",
             ["Backup:RequireMountPoint"] = "false",
@@ -141,7 +144,10 @@ public class LxcServiceTests : IDisposable
                 _containers.Add(name);
                 return new(0, "", "");
             case "zfs" when c.Args[0] == "list": return new(1, "", "dataset does not exist");
+            case "zfs" when c.Args.Contains("refquota"): return new(0, _quota + "\n", "");
             case "zfs" when c.Args[0] == "get": return new(0, _dir + "/pool/" + c.Args[^1] + "\n", "");
+            case "zfs" when c.Args[0] == "set": return _quotaFails ? new(1, "", "size is less than current used") : new(0, "", "");
+            case "systemctl" when c.Args[0] == "is-enabled": return _unitEnabled ? new(0, "enabled\n", "") : new(1, "disabled\n", "");
             default: return new(0, "", "");
         }
     }
@@ -359,6 +365,153 @@ public class LxcServiceTests : IDisposable
         Assert.Empty(_run.Calls);
     }
 
+    string ConfigOf(string name) => File.ReadAllText(LxcPath + "/" + name + "/config").Replace("\r\n", "\n");
+    string DropInOf(string name) => _dir + "/units/lxc@" + name + ".service.d/ursanas.conf";
+    /// <summary>The systemctl commands that change something.</summary>
+    IEnumerable<string> UnitCommands() => Commands("systemctl").Where(c => !c.Contains("is-enabled") && !c.Contains("reset-failed"));
+
+    static LxcSettings Settings(bool autostart = false, int? memory = null, int? cpus = null, string? bridge = "", int? size = null) =>
+        new(autostart, memory, cpus, bridge, size);
+
+    void Managed(string name, params string[] more) => Existing(name,
+        ["# ursanas.managed = true", "lxc.apparmor.profile = generated", "lxc.net.0.link = lxcbr0", "lxc.rootfs.path = dir:/x/rootfs", .. more]);
+
+    [Fact]
+    public async Task The_settings_of_a_container_made_elsewhere_are_never_changed()
+    {
+        Existing("other", "lxc.net.0.link = lxcbr0");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("other", Settings(autostart: true, memory: 512)));
+        Assert.DoesNotContain(_run.Calls, c => c.File is "systemctl" or "zfs");
+        Assert.DoesNotContain("memory", ConfigOf("other"));
+        Assert.False((await _svc.DetailAsync("other")).Managed);
+    }
+
+    [Fact]
+    public async Task Limits_and_network_are_written_to_a_stopped_container_and_can_be_removed()
+    {
+        Managed("web", "lxc.net.0.hwaddr = 00:16:3e:aa:bb:cc");
+        await _svc.SaveSettingsAsync("web", Settings(memory: 512, cpus: 2, bridge: "br0"));
+
+        var text = ConfigOf("web");
+        foreach (var line in new[] { "lxc.apparmor.profile = generated", "lxc.net.0.link = br0", "lxc.net.0.hwaddr = 00:16:3e:aa:bb:cc",
+                     "lxc.cgroup2.memory.max = 512M", "lxc.cgroup2.memory.swap.max = 0", "lxc.cgroup2.cpu.max = 200000 100000" })
+            Assert.Contains(line + "\n", text);
+        Assert.Contains("lxc.net.0.link = lxcbr0", File.ReadAllText(LxcPath + "/web/config.ursanas-bak"));
+        var detail = await _svc.DetailAsync("web");
+        Assert.Equal(Settings(memory: 512, cpus: 2, bridge: "br0"), detail.Settings);
+        Assert.Equal("00:16:3e:aa:bb:cc", detail.Mac);
+
+        await _svc.SaveSettingsAsync("web", Settings());
+        Assert.DoesNotContain("lxc.cgroup2", ConfigOf("web"));
+        Assert.Contains("lxc.net.0.link = lxcbr0", ConfigOf("web"));
+    }
+
+    [Fact]
+    public async Task A_running_container_keeps_its_limits_but_its_start_at_boot_can_change()
+    {
+        Managed("web", "lxc.cgroup2.memory.max = 1G");
+        _state = "RUNNING";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings(memory: 512)));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings(memory: 1024, cpus: 1)));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings(memory: 1024, bridge: "br0")));
+
+        var before = ConfigOf("web");
+        await _svc.SaveSettingsAsync("web", Settings(autostart: true, memory: 1024));
+        Assert.Equal(before, ConfigOf("web")); // an unchanged limit stays as it was written
+        Assert.Contains("systemctl enable lxc@web.service", UnitCommands());
+    }
+
+    [Fact]
+    public async Task An_unknown_bridge_is_refused_and_nothing_changes()
+    {
+        Managed("web");
+        var before = ConfigOf("web");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings(autostart: true, memory: 512, bridge: "br9")));
+        Assert.Equal(before, ConfigOf("web"));
+        Assert.Empty(UnitCommands());
+    }
+
+    [Fact]
+    public async Task The_start_at_boot_enables_the_unit_which_waits_for_the_disk_and_the_network()
+    {
+        Managed("web");
+        await _svc.SaveSettingsAsync("web", Settings(autostart: true));
+        Assert.Contains("RequiresMountsFor=\"/x/rootfs\"", File.ReadAllText(DropInOf("web")));
+        Assert.Equal(["systemctl daemon-reload", "systemctl enable lxc@web.service"], UnitCommands());
+        Assert.Contains("chmod 0644 " + DropInOf("web"), Commands("chmod"));
+
+        _unitEnabled = true;
+        _run.Calls.Clear();
+        await _svc.SaveSettingsAsync("web", Settings());
+        Assert.False(File.Exists(DropInOf("web")));
+        Assert.Equal(["systemctl disable lxc@web.service", "systemctl daemon-reload"], UnitCommands());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Lxcs_own_start_at_boot_is_replaced(bool keep)
+    {
+        Managed("web", "lxc.start.auto = 1");
+        Assert.True((await _svc.DetailAsync("web")).Settings.Autostart);
+        await _svc.SaveSettingsAsync("web", Settings(autostart: keep));
+        Assert.DoesNotContain("lxc.start.auto", ConfigOf("web"));
+        Assert.Equal(keep, UnitCommands().Contains("systemctl enable lxc@web.service"));
+    }
+
+    [Fact]
+    public async Task A_maximum_size_is_set_on_the_containers_own_dataset_only()
+    {
+        Managed("web", "# ursanas.dataset = tank/ursanas-lxc/web");
+        await _svc.SaveSettingsAsync("web", Settings(size: 10));
+        Assert.Contains("zfs set refquota=10G tank/ursanas-lxc/web", Commands("zfs"));
+
+        _quota = (10L << 30).ToString();
+        _run.Calls.Clear();
+        await _svc.SaveSettingsAsync("web", Settings(size: 10));
+        Assert.DoesNotContain(Commands("zfs"), c => c.StartsWith("zfs set"));
+        await _svc.SaveSettingsAsync("web", Settings());
+        Assert.Contains("zfs set refquota=none tank/ursanas-lxc/web", Commands("zfs"));
+
+        _quota = "0";
+        _run.Calls.Clear();
+        Managed("db");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("db", Settings(size: 10)));
+        Managed("odd", "# ursanas.dataset = tank/data");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("odd", Settings(size: 10)));
+        Assert.Empty(Commands("zfs"));
+    }
+
+    [Fact]
+    public async Task A_size_zfs_refuses_leaves_everything_else_unchanged()
+    {
+        Managed("web", "# ursanas.dataset = tank/ursanas-lxc/web");
+        _quotaFails = true;
+        var before = ConfigOf("web");
+        var e = await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings(autostart: true, memory: 512, size: 1)));
+        Assert.Contains("less than current used", e.Message);
+        Assert.Equal(before, ConfigOf("web"));
+        Assert.Empty(UnitCommands());
+    }
+
+    [Fact]
+    public async Task Deleting_a_container_removes_its_start_at_boot()
+    {
+        Managed("web");
+        await _svc.SaveSettingsAsync("web", Settings(autostart: true));
+        _unitEnabled = true;
+        await _svc.ActionAsync("web", "remove");
+        Assert.Contains("systemctl disable lxc@web.service", UnitCommands());
+        Assert.False(File.Exists(DropInOf("web")));
+    }
+
+    [Fact]
+    public async Task A_new_container_is_marked_as_created_by_ursanas()
+    {
+        await _svc.CreateAsync(new("web", "debian", "trixie"));
+        Assert.True((await _svc.DetailAsync("web")).Managed);
+    }
+
     [Fact]
     public async Task The_fake_mode_creates_starts_and_deletes_containers()
     {
@@ -376,6 +529,10 @@ public class LxcServiceTests : IDisposable
         Assert.Equal(LxcHostState.Ready, (await svc.StatusAsync()).State);
         Assert.Equal(["test-alpine", "web"], (await svc.ListAsync()).Select(c => c.Name));
         await svc.CreateAsync(new("demo", "debian", "trixie"));
+        await svc.SaveSettingsAsync("demo", new(true, 256, 1, "", null));
+        var detail = await svc.DetailAsync("demo");
+        Assert.True(detail.Managed);
+        Assert.Equal(new LxcSettings(true, 256, 1, "", null), detail.Settings);
         await svc.ActionAsync("demo", "start");
         Assert.Equal("running", (await svc.ListAsync()).Single(c => c.Name == "demo").State);
         await svc.ActionAsync("demo", "stop");

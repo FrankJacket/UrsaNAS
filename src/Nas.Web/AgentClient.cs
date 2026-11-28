@@ -357,6 +357,16 @@ public class AgentClient(HttpClient http)
 
     public Task<IReadOnlyList<LxcImage>> GetLxcImagesAsync(CancellationToken ct = default) => GetListAsync<LxcImage>("lxc/images", ct);
 
+    public async Task<LxcDetail> GetLxcDetailAsync(string name, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync($"lxc/containers/{Uri.EscapeDataString(name)}", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<LxcDetail>(ct) ?? throw new AgentException(Msg.F("The container “{0}” does not exist.", name));
+    }
+
+    public async Task SaveLxcSettingsAsync(string name, LxcSettings s, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PutAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/settings", s, ct), ct);
+
     public async Task CreateLxcAsync(CreateLxcRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("lxc/containers", req, ct), ct);
 

@@ -8,6 +8,7 @@ sealed class FakeLxc
 {
     readonly Dictionary<string, string> _states = new(StringComparer.Ordinal); // name → RUNNING or STOPPED
     readonly string _root;
+    readonly HashSet<string> _enabled = new(StringComparer.Ordinal); // units started at boot
 
     static CommandResult Ok(string output = "") => new(0, output, "");
     static CommandResult Fail(string err) => new(1, "", err);
@@ -17,8 +18,9 @@ sealed class FakeLxc
         _root = root;
         try { if (Directory.Exists(root)) Directory.Delete(root, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        Add("web", "RUNNING", LxcService.BuildConfig([], "br0", privileged: false, "00:16:3e:00:00:01"), root + "/web/rootfs");
-        Add("test-alpine", "STOPPED", LxcService.BuildConfig([], "lxcbr0", privileged: false, "00:16:3e:00:00:02"), root + "/test-alpine/rootfs");
+        // Marked as created by UrsaNAS, so that their settings can be tried; a new one gets the marker from LxcService.
+        Add("web", "RUNNING", LxcService.BuildConfig([], "br0", privileged: false, "00:16:3e:00:00:01").Append(LxcParser.ManagedMarker), root + "/web/rootfs");
+        Add("test-alpine", "STOPPED", LxcService.BuildConfig([], "lxcbr0", privileged: false, "00:16:3e:00:00:02").Append(LxcParser.ManagedMarker), root + "/test-alpine/rootfs");
     }
 
     void Add(string name, string state, IEnumerable<string> config, string rootfs)
@@ -64,9 +66,12 @@ sealed class FakeLxc
         return Ok();
     }
 
-    /// <summary>"systemctl start lxc@name.service".</summary>
+    /// <summary>"systemctl start lxc@name.service", and the start at boot (is-enabled, enable, disable).</summary>
     public CommandResult Systemctl(IReadOnlyList<string> a)
     {
+        if (a[0] == "is-enabled") return _enabled.Contains(a[^1]) ? Ok("enabled\n") : new(1, "disabled\n", "");
+        if (a[0] == "enable") _enabled.Add(a[^1]);
+        if (a[0] == "disable") _enabled.Remove(a[^1]);
         if (a[0] != "start") return Ok();
         var name = a[^1]["lxc@".Length..^".service".Length];
         if (!_states.ContainsKey(name)) return Fail("Unit not found");
