@@ -31,24 +31,15 @@ else if (status is not null)
 
     <MudTable Items="containers" Class="desk-grow" Hover="true" Dense="true" Loading="@(!loaded)">
         <HeaderContent>
-            <MudTh>@L["Name"]</MudTh><MudTh>@L["Status"]</MudTh><MudTh>@L["Isolation"]</MudTh><MudTh>@L["Network"]</MudTh><MudTh>@L["Addresses"]</MudTh><MudTh>@L["Storage location"]</MudTh><MudTh></MudTh>
+            <MudTh>@L["Name"]</MudTh><MudTh>@L["Status"]</MudTh><MudTh>@L["Distribution"]</MudTh><MudTh>@L["Start at boot"]</MudTh><MudTh>@L["CPU"]</MudTh><MudTh>@L["Memory"]</MudTh><MudTh></MudTh>
         </HeaderContent>
         <RowTemplate>
             <MudTd><MudLink Href="@(Nav is null ? "/lxc/container/" + Uri.EscapeDataString(context.Name) : null)" OnClick="@(() => Nav?.ShowDetail(context.Name))"><b>@context.Name</b></MudLink></MudTd>
             <MudTd><MudChip T="string" Size="Size.Small" Color="@StateColor(context.State)">@context.State</MudChip></MudTd>
-            <MudTd>
-                @if (context.Privileged)
-                {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Warning">@L["Privileged"]</MudChip>
-                }
-                else
-                {
-                    @L["Unprivileged"]
-                }
-            </MudTd>
-            <MudTd>@(context.Bridge is null ? "—" : context.Bridge.Length == 0 ? L["Private network (NAT)"] : L["Bridge {0} (local network)", context.Bridge])</MudTd>
-            <MudTd>@foreach (var a in context.Addresses) { <div>@a</div> }</MudTd>
-            <MudTd Style="word-break:break-all">@(context.Dataset is not null ? L["ZFS dataset {0}", context.Dataset] : context.RootFs)</MudTd>
+            <MudTd>@(context.Distribution ?? "—")</MudTd>
+            <MudTd>@(context.Autostart ? L["Yes"] : L["No"])</MudTd>
+            <MudTd Style="white-space:nowrap">@(cpu.TryGetValue(context.Name, out var percent) ? $"{percent:0.0} %" : "—")</MudTd>
+            <MudTd Style="white-space:nowrap">@(stats.TryGetValue(context.Name, out var used) ? Fmt.Size(used.MemoryBytes, L.Lang) : "—")</MudTd>
             <MudTd Style="text-align:right; white-space:nowrap">
                 @if (context.State == "stopped")
                 {
@@ -86,6 +77,9 @@ else
     IReadOnlyList<LxcContainer> containers = [];
     string? error;
     bool loaded, busy;
+    /// <summary>The last reading of each running container, and the processor use found between the last two.</summary>
+    Dictionary<string, LxcStats> stats = [];
+    Dictionary<string, double> cpu = [];
 
     protected override TimeSpan Interval => TimeSpan.FromSeconds(5);
 
@@ -96,10 +90,34 @@ else
             status = await Agent.GetLxcStatusAsync();
             containers = status.State == LxcHostState.Ready ? (await Agent.GetLxcContainersAsync()).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList() : [];
             error = null;
+            await LoadStatsAsync();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
         loaded = true;
+    }
+
+    async Task LoadStatsAsync()
+    {
+        var readings = new Dictionary<string, LxcStats>();
+        var percents = new Dictionary<string, double>();
+        if (containers.Any(c => c.State == "running"))
+        {
+            foreach (var now in await Agent.GetLxcStatsAsync())
+            {
+                var before = stats.GetValueOrDefault(now.Name);
+                // Right after an action the page reads again: too soon to measure, the previous reading is kept.
+                if (before is not null && now.SampleMilliseconds - before.SampleMilliseconds < 1000)
+                {
+                    readings[now.Name] = before;
+                    if (cpu.TryGetValue(now.Name, out var last)) percents[now.Name] = last;
+                    continue;
+                }
+                readings[now.Name] = now;
+                if (LxcRules.CpuPercent(before, now) is { } p) percents[now.Name] = p;
+            }
+        }
+        (stats, cpu) = (readings, percents);
     }
 
     static Color StateColor(string s) => s switch { "running" => Color.Success, "stopped" => Color.Default, _ => Color.Warning };

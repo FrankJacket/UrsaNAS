@@ -20,7 +20,76 @@ public static class LxcParser
     public const string ManagedMarker = "# ursanas.managed = true";
 
     public const string MemoryKey = "lxc.cgroup2.memory.max", SwapKey = "lxc.cgroup2.memory.swap.max", CpuKey = "lxc.cgroup2.cpu.max",
-        LinkKey = "lxc.net.0.link", StartAutoKey = "lxc.start.auto";
+        LinkKey = "lxc.net.0.link", StartAutoKey = "lxc.start.auto", MountKey = "lxc.mount.entry";
+
+    /// <summary>The comment that records a NAS folder UrsaNAS mounts in a container: ro or rw|target|mount point|place|folder.</summary>
+    public const string FolderMarker = "# ursanas.folder =";
+
+    public static IReadOnlyList<LxcMount> Mounts(IEnumerable<string> lines) =>
+        lines.Select(l => l.Trim()).Where(l => l.StartsWith(FolderMarker, StringComparison.Ordinal))
+            .Select(l => l[FolderMarker.Length..].Trim().Split('|'))
+            .Where(p => p.Length == 5 && p[0] is "ro" or "rw" && LxcRules.ValidateTarget(p[1]) is null)
+            .Select(p => new LxcMount(p[1], p[0] == "ro", p[2], p[3], p[4]))
+            .ToList();
+
+    /// <summary>Where each lxc.mount.entry line mounts, in the container.</summary>
+    public static IEnumerable<(string Line, string Target)> MountEntries(IEnumerable<string> lines)
+    {
+        foreach (var line in lines)
+            if (Split(line.Trim()) is (MountKey, var value) && value.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: >= 2 } f)
+                yield return (line, f[1]);
+    }
+
+    // The format of /etc/fstab: spaces are written in octal.
+    static string Field(string text) => text.Replace("\\", "\\134").Replace(" ", "\\040").Replace("\t", "\\011");
+
+    /// <summary>The target as LXC wants it: relative to the root of the container.</summary>
+    public static string EntryTarget(string target) => Field(target.TrimStart('/'));
+
+    /// <summary>The line LXC reads.</summary>
+    public static string MountLine(LxcMount m, bool privileged)
+    {
+        var options = "bind" + (m.ReadOnly ? ",ro" : "") + (privileged ? "" : ",idmap=container") + ",nosuid,nodev,create=dir";
+        return $"{MountKey} = {Field(m.Path)} {EntryTarget(m.Target)} none {options} 0 0";
+    }
+
+    public static List<string> AddMount(IEnumerable<string> lines, LxcMount m, bool privileged) =>
+        [.. lines, $"{FolderMarker} {(m.ReadOnly ? "ro" : "rw")}|{m.Target}|{m.MountPoint}|{m.Place}|{m.Path}", MountLine(m, privileged)];
+
+    public static List<string> RemoveMount(IReadOnlyList<string> lines, string target)
+    {
+        var entries = MountEntries(lines).Where(e => e.Target == EntryTarget(target)).Select(e => e.Line).ToHashSet(StringComparer.Ordinal);
+        return lines.Where(l => !entries.Contains(l)
+            && !(l.Trim().StartsWith(FolderMarker, StringComparison.Ordinal) && l.Split('|') is { Length: 5 } p && p[1] == target)).ToList();
+    }
+
+    /// <summary>The distribution an os-release file describes: its identifier, then its code name or else its version.</summary>
+    public static string? Distribution(string? osRelease)
+    {
+        if (osRelease is null) return null;
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in osRelease.Split('\n'))
+            if (Split(line.Trim()) is var (key, value))
+            {
+                // Written by the container: only short, plain words are shown.
+                var text = value.Trim('"', '\'');
+                if (text.Length is > 0 and <= 40 && text.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or ' '))
+                    values[key] = text;
+            }
+        if (!values.TryGetValue("ID", out var id)) return null;
+        var release = values.GetValueOrDefault("VERSION_CODENAME") ?? values.GetValueOrDefault("VERSION_ID");
+        return release is null ? id : id + " " + release;
+    }
+
+    /// <summary>A value of a control group file made of "name number" lines.</summary>
+    public static long? Stat(string? text, string name)
+    {
+        foreach (var line in (text ?? "").Split('\n'))
+            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var key, var number] && key == name
+                && long.TryParse(number.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                return value;
+        return null;
+    }
 
     public static LxcConfig Config(IEnumerable<string> lines)
     {
@@ -113,7 +182,7 @@ public static class LxcParser
 /// lxc@ systemd unit of the LXC package, so that it keeps running when the agent restarts (an update, for example).
 /// The configuration of every container is in <c>Lxc:Path</c>; its files can be elsewhere (mounted disk or ZFS dataset).
 /// </summary>
-public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg)
+public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg, AclService acl)
 {
     /// <summary>First host user ID given to the root of unprivileged containers. They all share this range.</summary>
     public const int IdBase = 1_000_000;
@@ -162,7 +231,8 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
                 if (r.ExitCode == 0) addresses = LxcParser.Addresses(r.StdOut);
             }
             var c = ReadConfig(name);
-            list.Add(new LxcContainer(name, state, c.Privileged, Bridge(c), addresses, c.RootFs, c.Dataset));
+            list.Add(new LxcContainer(name, state, c.Privileged, Bridge(c), addresses, c.RootFs, c.Dataset,
+                Distribution(c.RootFs), await AutostartAsync(name, c, ct)));
         }
         return list;
     }
@@ -281,7 +351,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
         if (c.StartAuto && (!s.Autostart || !enabled)) { lines = LxcParser.Set(lines, LxcParser.StartAutoKey, null); changed = true; }
         if (changed) WriteConfig(name, lines);
 
-        if (s.Autostart) await EnableAutostartAsync(name, c.RootFs, enabled, ct);
+        if (s.Autostart) await EnableAutostartAsync(name, c.RootFs, MountPaths(name), enabled, ct);
         else
         {
             if (enabled) await Ok("systemctl", ["disable", Unit(name)], "Setting up the start at boot", ct);
@@ -305,21 +375,22 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
 
     /// <summary>
     /// What the lxc@ unit of this container waits for at boot: the host bridges (the LXC unit only waits for lxcbr0) and the
-    /// disk that holds its files (a disk mounted with "nofail" is not waited for otherwise).
+    /// disks that hold its files and its NAS folders (a disk mounted with "nofail" is not waited for otherwise).
     /// </summary>
-    public static string DropIn(string rootfs)
+    public static string DropIn(string rootfs, params IEnumerable<string> folders)
     {
-        var path = rootfs.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%");
+        static string Requires(string path) => path.StartsWith('/') && !path.Any(char.IsControl)
+            ? $"RequiresMountsFor=\"{path.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%")}\"\n" : "";
         return "# Written by UrsaNAS: at boot, the container waits for its network and its storage.\n"
             + "[Unit]\n"
             + "Wants=network-online.target\n"
             + "After=network-online.target openvswitch-switch.service networking.service zfs-mount.service\n"
-            + (rootfs.StartsWith('/') && !rootfs.Any(char.IsControl) ? $"RequiresMountsFor=\"{path}\"\n" : "");
+            + Requires(rootfs) + string.Concat(folders.Select(Requires));
     }
 
-    async Task EnableAutostartAsync(string name, string rootfs, bool enabled, CancellationToken ct)
+    async Task EnableAutostartAsync(string name, string rootfs, IReadOnlyList<string> folders, bool enabled, CancellationToken ct)
     {
-        var content = DropIn(rootfs);
+        var content = DropIn(rootfs, folders);
         var file = DropInFile(name);
         if (!File.Exists(file) || await File.ReadAllTextAsync(file, ct) != content)
         {
@@ -403,6 +474,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     async Task StartAsync(string name, CancellationToken ct)
     {
         if (await StateAsync(name, ct) == "running") return;
+        foreach (var m in ReadMounts(name)) await CheckMountAsync(m, ct);
         var unit = "lxc@" + name + ".service";
         await run.RunAsync("systemctl", ["reset-failed", unit], ct: ct); // left over from an earlier failure; fails when there is none
         await Ok("systemctl", ["start", unit], "Starting the container", ct);

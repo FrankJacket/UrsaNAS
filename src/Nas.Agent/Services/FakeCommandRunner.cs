@@ -91,7 +91,7 @@ public sealed class FakeCommandRunner : ICommandRunner
                 return Lxc.Systemctl(a);
             case "systemctl":
                 return FakeSystemctl(a);
-            case "lxc-ls" or "lxc-info" or "lxc-stop" or "lxc-wait" or "lxc-destroy" or "lxc-create":
+            case "lxc-ls" or "lxc-info" or "lxc-cgroup" or "lxc-stop" or "lxc-wait" or "lxc-destroy" or "lxc-create":
                 return Lxc.Run(cmd, a);
             case "sh" when a.Contains("lxc-create"):
                 return Lxc.Run("lxc-create", a.SkipWhile(x => x != "lxc-create").Skip(1).ToList());

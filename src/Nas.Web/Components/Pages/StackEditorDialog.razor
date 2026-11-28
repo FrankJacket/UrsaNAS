@@ -1,6 +1,6 @@
 @inject AgentClient Agent
 @inject DockerOperations Ops
-@inject NasFolderPicker Picker
+@inject NasPaths Paths
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
@@ -126,7 +126,7 @@
     {
         try
         {
-            if (await Picker.PickAsync() is { } path)
+            if (await Paths.PickAsync(remotes: true) is { } path)
                 content = await JS.InvokeAsync<string?>("ursanasInsertAtCursor", "stack-text", path) ?? content + path;
             await Validate();
         }

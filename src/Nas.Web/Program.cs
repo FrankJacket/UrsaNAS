@@ -74,7 +74,7 @@ b.Services.AddScoped<UpdateOperations>();
 b.Services.AddScoped<UpdateScheduler>();
 b.Services.AddHostedService<UpdateMonitor>();
 b.Services.AddScoped<ConfigBackupOperations>();
-b.Services.AddScoped<NasFolderPicker>();
+b.Services.AddScoped<NasPaths>();
 
 b.Services.AddSingleton<BackupRepo>();
 b.Services.AddScoped<BackupCoordinator>();

@@ -98,6 +98,236 @@ public class LxcServiceTests : IDisposable
     string _snapshotList = ""; // what "zfs list -t snapshot" prints
     string _datasetList = ""; // the dataset and what it contains
     string? _datasetListError;
+    readonly Dictionary<string, string> _shares = []; // share → folder, as testparm gives it
+
+    // ---- NAS folders
+
+    /// <summary>The mounted file systems, as /proc/self/mountinfo lists them.</summary>
+    void MountedAre(params (string At, string FileSystem)[] mounts) =>
+        File.WriteAllText(_dir + "/mountinfo", string.Concat(mounts.Prepend(("/", "ext4"))
+            .Select(m => $"1 1 8:1 / {m.Item1} rw - {m.Item2} /dev/x rw\n")));
+
+    string Share(string name, string fileSystem = "ext4")
+    {
+        var path = _dir + "/shares/" + name;
+        Directory.CreateDirectory(path);
+        _shares[name] = path;
+        MountedAre((path, fileSystem));
+        return path;
+    }
+
+    string ConfigText(string name = "web") => File.ReadAllText(LxcPath + "/" + name + "/config");
+
+    static AddLxcFolderRequest Folder(string place, string path = "", string target = "/mnt/data", bool readOnly = false) =>
+        new(place, path, target, readOnly);
+
+    [Fact]
+    public async Task A_folder_of_a_share_is_added_to_a_stopped_container_and_removed()
+    {
+        Managed("web");
+        var path = Share("photos") + "/2026/june";
+        Directory.CreateDirectory(path);
+        await _svc.AddFolderAsync("web", Folder("photos", "2026/june", readOnly: true));
+
+        Assert.Contains($"lxc.mount.entry = {path} mnt/data none bind,ro,", ConfigText());
+        var folder = Assert.Single(await _svc.FoldersAsync("web"));
+        Assert.Equal(new LxcFolder(path, "/mnt/data", true, null), folder);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos")));
+
+        await _svc.RemoveFolderAsync("web", "/mnt/data");
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+        Assert.Empty(await _svc.FoldersAsync("web"));
+        Assert.True(Directory.Exists(path));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RemoveFolderAsync("web", "/mnt/data"));
+    }
+
+    [Fact]
+    public async Task The_same_folder_can_appear_twice_at_two_places()
+    {
+        Managed("web");
+        Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/a"));
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/b", readOnly: true));
+
+        await _svc.RemoveFolderAsync("web", "/mnt/a");
+        Assert.Equal("/mnt/b", Assert.Single(await _svc.FoldersAsync("web")).Target);
+        Assert.DoesNotContain(" mnt/a ", ConfigText());
+    }
+
+    [Fact]
+    public async Task A_folder_of_a_mounted_drive_can_be_added()
+    {
+        Managed("web");
+        var disk = _dir + "/mnt/disk1";
+        Directory.CreateDirectory(disk + "/media");
+        MountedAre((disk, "btrfs"));
+
+        await _svc.AddFolderAsync("web", Folder(disk, "media"));
+
+        Assert.Contains($"lxc.mount.entry = {disk}/media mnt/data none bind,", ConfigText());
+        Assert.Null(Assert.Single(await _svc.FoldersAsync("web")).Problem);
+    }
+
+    [Fact]
+    public async Task Remote_storage_and_other_folders_of_the_NAS_are_refused()
+    {
+        Managed("web");
+        _cfg["Remote:MountRoot"] = _dir + "/remote";
+        Directory.CreateDirectory(_dir + "/remote/other");
+        MountedAre((_dir + "/remote/other", "ext4"));
+
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder(_dir + "/remote/other")));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("/etc")));
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+    }
+
+    [Theory]
+    [InlineData("shortcut")]
+    [InlineData("shortcut/inside")]
+    public async Task A_link_anywhere_in_the_path_is_refused(string relative)
+    {
+        Managed("web");
+        var share = Share("photos");
+        Directory.CreateDirectory(_dir + "/secret/inside");
+        Directory.CreateSymbolicLink(share + "/shortcut", _dir + "/secret");
+
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos", relative)));
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+    }
+
+    [Fact]
+    public async Task A_folder_replaced_by_a_link_blocks_the_start()
+    {
+        Managed("web");
+        var path = Share("photos") + "/inbox";
+        Directory.CreateDirectory(path);
+        await _svc.AddFolderAsync("web", Folder("photos", "inbox"));
+
+        Directory.Delete(path);
+        Directory.CreateDirectory(_dir + "/secret");
+        Directory.CreateSymbolicLink(path, _dir + "/secret");
+
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        Assert.DoesNotContain(_run.Calls, c => c.File == "systemctl" && c.Args[0] == "start");
+    }
+
+    [Theory]
+    [InlineData("../etc", "/mnt/data")]
+    [InlineData("/etc", "/mnt/data")]
+    [InlineData("a//b", "/mnt/data")]
+    [InlineData("missing", "/mnt/data")]
+    [InlineData("", "mnt/data")]
+    [InlineData("", "/")]
+    [InlineData("", "/mnt/../etc")]
+    [InlineData("", "/proc/x")]
+    [InlineData("", "/mnt/a|b")]
+    public async Task An_invalid_folder_or_path_in_the_container_is_refused(string path, string target)
+    {
+        Managed("web");
+        Share("photos");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos", path, target)));
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+    }
+
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("../etc")]
+    [InlineData("a b")]
+    [InlineData("")]
+    public async Task Only_an_existing_share_can_be_named(string share)
+    {
+        Managed("web");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder(share)));
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+    }
+
+    [Fact]
+    public async Task Folders_cannot_change_while_the_container_runs_or_on_containers_made_elsewhere()
+    {
+        Share("photos");
+        Existing("other");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("other", Folder("photos")));
+        Managed("web");
+        _state = "RUNNING";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos")));
+        Assert.DoesNotContain("lxc.mount.entry", ConfigText());
+    }
+
+    [Theory]
+    [InlineData("exfat")]
+    [InlineData("fuseblk")]
+    [InlineData("nfs4")]
+    public async Task A_folder_on_another_file_system_is_refused(string fileSystem)
+    {
+        Managed("web");
+        Share("usb", fileSystem);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("usb")));
+    }
+
+    [Fact]
+    public async Task A_mount_made_by_hand_is_not_covered_by_ours()
+    {
+        Managed("web", "lxc.mount.entry = /somewhere mnt/data none bind 0 0");
+        Share("photos");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos")));
+    }
+
+    [Fact]
+    public async Task A_container_does_not_start_when_the_disk_of_a_folder_is_not_mounted()
+    {
+        Managed("web");
+        var path = Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos"));
+        MountedAre(); // the empty folder is still there, on the system disk
+
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        Assert.DoesNotContain(_run.Calls, c => c.File == "systemctl" && c.Args[0] == "start");
+        Assert.NotNull(Assert.Single(await _svc.FoldersAsync("web")).Problem);
+
+        MountedAre((path, "ext4"));
+        Assert.Null(Assert.Single(await _svc.FoldersAsync("web")).Problem);
+    }
+
+    [Fact]
+    public async Task A_share_that_moved_or_disappeared_blocks_the_start_but_the_folder_can_be_removed()
+    {
+        Managed("web");
+        Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos"));
+
+        var elsewhere = _dir + "/shares/elsewhere";
+        Directory.CreateDirectory(elsewhere);
+        _shares["photos"] = elsewhere;
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        _shares.Clear();
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+
+        await _svc.RemoveFolderAsync("web", "/mnt/data");
+        Assert.Empty(await _svc.FoldersAsync("web"));
+    }
+
+    [Fact]
+    public async Task Changing_folders_updates_what_the_start_at_boot_waits_for()
+    {
+        Managed("web");
+        var path = Share("photos");
+        _unitEnabled = true;
+        await _svc.AddFolderAsync("web", Folder("photos"));
+        Assert.Contains(path, File.ReadAllText(DropInOf("web")));
+        await _svc.RemoveFolderAsync("web", "/mnt/data");
+        Assert.DoesNotContain(path, File.ReadAllText(DropInOf("web")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_an_unprivileged_container_gets_an_ID_mapped_mount(bool privileged)
+    {
+        Managed("web", privileged ? [] : ["lxc.idmap = u 0 1000000 65536", "lxc.idmap = g 0 1000000 65536"]);
+        Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos"));
+        Assert.Equal(!privileged, ConfigText().Contains("idmap=container"));
+    }
 
     string LxcPath => _dir + "/lxc";
     string SubUid => _dir + "/subuid";
@@ -118,6 +348,7 @@ public class LxcServiceTests : IDisposable
             ["Lxc:SubGid"] = SubGid,
             ["Lxc:UnitDir"] = _dir + "/units",
             ["Lxc:CacheDir"] = _dir + "/image-cache",
+            ["Backup:MountInfo"] = _dir + "/mountinfo",
             ["Vm:NetDir"] = _dir + "/net",
             ["Backup:Roots:0"] = _dir + "/mnt",
             ["Backup:RequireMountPoint"] = "false",
@@ -126,7 +357,7 @@ public class LxcServiceTests : IDisposable
         var users = new UserService(_run);
         var acl = new AclService(_run, users, new GroupService(_run, users), _cfg);
         var backup = new BackupService(_run, acl, _cfg, NullLogger<BackupService>.Instance, new StubLifetime());
-        _svc = new LxcService(_run, new VmService(_run, acl, backup, _cfg), backup, new FakeLxcImageSource(), _cfg);
+        _svc = new LxcService(_run, new VmService(_run, acl, backup, _cfg), backup, new FakeLxcImageSource(), _cfg, acl);
     }
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
@@ -135,9 +366,13 @@ public class LxcServiceTests : IDisposable
     {
         switch (c.File)
         {
+            case "testparm":
+                var section = c.Args.First(a => a.StartsWith("--section-name=", StringComparison.Ordinal))["--section-name=".Length..];
+                return _shares.TryGetValue(section, out var path) ? new(0, path + "\n", "") : new(1, "", "unknown section");
             case "lxc-ls": return new(0, c.Args[0] == "--version" ? "6.0.4\n" : string.Concat(_containers.Select(n => n + "\n")), "");
             case "lxc-info": return new(0, c.Args.Contains("-sH") ? _state + "\n" : "10.0.3.5\n", "");
             case "ovs-vsctl": return new(1, "", "");
+            case "lxc-cgroup": return new(0, c.Args[^1] switch { "cpu.stat" => "usage_usec 4200\n", "memory.current" => "5000\n", _ => "inactive_file 1000\n" }, "");
             case "sh" when c.Args.Contains("lxc-create"):
                 var args = c.Args.ToList();
                 _createdConfig = File.ReadAllText(args[args.IndexOf("-f") + 1]);
@@ -187,6 +422,32 @@ public class LxcServiceTests : IDisposable
         var c = Assert.Single(await _svc.ListAsync());
         Assert.Equal(("web", "running", false, "", "/x/rootfs"), (c.Name, c.State, c.Privileged, c.Bridge, c.RootFs));
         Assert.Equal(["10.0.3.5"], c.Addresses);
+    }
+
+    [Fact]
+    public async Task The_list_tells_the_distribution_and_the_start_at_boot()
+    {
+        var rootfs = _dir + "/roots/web";
+        Directory.CreateDirectory(rootfs + "/etc");
+        File.WriteAllText(rootfs + "/etc/os-release", "ID=ubuntu\nVERSION_CODENAME=noble\n");
+        Existing("web", "lxc.rootfs.path = dir:" + rootfs);
+
+        var c = Assert.Single(await _svc.ListAsync());
+        Assert.Equal((OperatingSystem.IsLinux() ? "ubuntu noble" : null, false), (c.Distribution, c.Autostart));
+        _unitEnabled = true;
+        Assert.True(Assert.Single(await _svc.ListAsync()).Autostart);
+    }
+
+    [Fact]
+    public async Task Only_running_containers_report_what_they_use()
+    {
+        Existing("web");
+        Assert.Empty(await _svc.StatsAsync());
+        Assert.DoesNotContain(_run.Calls, c => c.File == "lxc-cgroup");
+
+        _state = "RUNNING";
+        var s = Assert.Single(await _svc.StatsAsync());
+        Assert.Equal(("web", 4200L, 4000L), (s.Name, s.CpuMicroseconds, s.MemoryBytes)); // without the file cache
     }
 
     [Fact]
@@ -691,7 +952,7 @@ public class LxcServiceTests : IDisposable
         var users = new UserService(run);
         var acl = new AclService(run, users, new GroupService(run, users), cfg);
         var backup = new BackupService(run, acl, cfg, NullLogger<BackupService>.Instance, new StubLifetime());
-        var svc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new FakeLxcImageSource(), cfg);
+        var svc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new FakeLxcImageSource(), cfg, acl);
 
         Assert.Equal(LxcHostState.Ready, (await svc.StatusAsync()).State);
         Assert.Equal(["test-alpine", "web"], (await svc.ListAsync()).Select(c => c.Name));

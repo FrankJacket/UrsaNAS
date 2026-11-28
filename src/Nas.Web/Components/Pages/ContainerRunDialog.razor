@@ -1,5 +1,5 @@
 @inject DockerOperations Ops
-@inject NasFolderPicker Picker
+@inject NasPaths Paths
 @inject AgentClient Agent
 
 @* Lance un conteneur simple (« docker run -d »). Pour plusieurs conteneurs liés, une stack Compose est plus adaptée. *@
@@ -82,9 +82,9 @@
         @foreach (var v in volumes)
         {
             var row = v;
-            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-                <MudTextField @bind-Value="row.Host" Label="@L["Folder of the NAS"]" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="busy"
-                              Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Folder" OnAdornmentClick="() => PickFolder(row)" />
+            <MudStack @key="row" Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                <NasPathField Docker="true" Value="@row.Host" ValueChanged="(string v) => row.Host = v" Label="@L["Folder of the NAS"]"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="busy" />
                 <MudTextField @bind-Value="row.Container" Label="@L["Path in the container"]" Placeholder="/data" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="busy" />
                 <MudSelect T="string" @bind-Value="row.Mode" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:190px; max-width:190px" Disabled="busy">
                     <MudSelectItem T="string" Value='"rw"'>@L["Read and write"]</MudSelectItem>
@@ -256,13 +256,6 @@
             ? known
             : known.Where(i => i.Contains(text, StringComparison.OrdinalIgnoreCase)));
 
-    async Task PickFolder(VolumeRow row)
-    {
-        try { if (await Picker.PickAsync() is { } path) row.Host = path; }
-        catch (AgentException e) { error = L.Translate(e.Message); }
-        catch (HttpRequestException) { error = L["Agent unreachable."]; }
-    }
-
     async Task Save()
     {
         error = null;
@@ -288,6 +281,9 @@
         busy = true;
         try
         {
+            // With settings that cannot be kept, only the restart policy changes: the storage is not touched.
+            if (unsupported.Count == 0)
+                foreach (var v in volumes.Where(v => v.Host.Trim().Length > 0)) await Paths.CheckDockerAsync(NasPaths.Normalize(v.Host));
             // Privilégié : tous les droits, rien à ajouter ni retirer.
             var capAdd = privileged ? [] : caps.Except(Rules.DefaultCapabilities).Order(StringComparer.Ordinal).ToList();
             var capDrop = privileged ? [] : Rules.DefaultCapabilities.Except(caps).Order(StringComparer.Ordinal).ToList();

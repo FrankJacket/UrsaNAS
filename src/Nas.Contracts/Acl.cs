@@ -76,6 +76,9 @@ public sealed record FileEntry(string Name, long Size, DateTime ModifiedUtc, Dat
 /// <summary>Contenu d'un dossier : sous-dossiers, et fichiers si on les a demandés.</summary>
 public sealed record FolderListing(string Path, IReadOnlyList<FolderEntry> Folders, IReadOnlyList<FileEntry>? Files = null);
 
+/// <summary>Whether a complete path exists on the NAS, and whether it is a folder.</summary>
+public sealed record PathInfo(bool Exists, bool IsFolder);
+
 /// <summary>
 /// Calcule les droits effectifs d'un utilisateur sur un dossier ou un fichier, avec la même logique que Windows/Samba :
 /// règles posées directement sur l'élément d'abord, puis celles héritées du parent le plus proche au plus lointain ;

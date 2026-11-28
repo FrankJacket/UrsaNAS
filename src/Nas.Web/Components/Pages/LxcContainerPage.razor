@@ -91,6 +91,49 @@
             }
         </MudTabPanel>
 
+        <MudTabPanel Text="@L["NAS folders"]">
+            @if (!detail.Managed)
+            {
+                <MudAlert Severity="Severity.Info">@L["UrsaNAS did not create this container: change its settings in its configuration file, on the NAS."]</MudAlert>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="@(busy || !Stopped)" OnClick="AddFolder" Class="mb-3">@L["Add a folder"]</MudButton>
+                @if (!Stopped)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@L["NAS folders can only be changed while the container is stopped."]</MudAlert>
+                }
+                @if (folderError is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">@folderError</MudAlert>
+                }
+                <MudSimpleTable Dense="true" Hover="true">
+                    <thead><tr><th>@L["Folder of the NAS"]</th><th>@L["Path in the container"]</th><th>@L["Access"]</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var f in folders)
+                        {
+                            var folder = f;
+                            <tr>
+                                <td style="word-break:break-all">
+                                    <b>@folder.Path</b>
+                                    @if (folder.Problem is not null)
+                                    {
+                                        <MudAlert Severity="Severity.Error" Dense="true" Class="my-1">@L.Translate(folder.Problem)</MudAlert>
+                                    }
+                                </td>
+                                <td style="word-break:break-all"><code>@folder.Target</code></td>
+                                <td>@(folder.ReadOnly ? L["Read only"] : L["Read and write"])</td>
+                                <td style="text-align:right">
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="@(busy || !Stopped)" OnClick="() => RemoveFolder(folder)">@L["Remove"]</MudButton>
+                                </td>
+                            </tr>
+                        }
+                        @if (folders.Count == 0 && folderError is null) { <tr><td colspan="4">@L["No NAS folders."]</td></tr> }
+                    </tbody>
+                </MudSimpleTable>
+            }
+        </MudTabPanel>
+
         <MudTabPanel Text="@L["Settings"]">
             @if (!detail.Managed)
             {
@@ -148,6 +191,8 @@ else if (error is null)
     string bridge = "";
     IReadOnlyList<LxcSnapshot> snapshots = []; // oldest first
     string? snapshotError;
+    IReadOnlyList<LxcFolder> folders = [];
+    string? folderError;
 
     bool Stopped => detail?.Container.State == "stopped";
     bool Running => detail?.Container.State == "running";
@@ -163,6 +208,7 @@ else if (error is null)
             error = null;
             if (!dirty) ResetForm();
             if (detail.Container.Dataset is not null) await LoadSnapshotsAsync();
+            if (detail.Managed) await LoadFoldersAsync();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
@@ -172,6 +218,28 @@ else if (error is null)
     {
         try { snapshots = await Agent.GetLxcSnapshotsAsync(Name); snapshotError = null; }
         catch (AgentException e) { snapshots = []; snapshotError = L.Translate(e.Message); }
+    }
+
+    async Task LoadFoldersAsync()
+    {
+        try { folders = await Agent.GetLxcFoldersAsync(Name); folderError = null; }
+        catch (AgentException e) { folders = []; folderError = L.Translate(e.Message); }
+    }
+
+    async Task AddFolder()
+    {
+        var parameters = new DialogParameters<LxcFolderDialog> { { x => x.Container, Name } };
+        var dialog = await Dialogs.ShowAsync<LxcFolderDialog>(L["Add a folder"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false }) { Snack.Add(L["Folder added to the container."], Severity.Success); await LoadAsync(); }
+    }
+
+    async Task RemoveFolder(LxcFolder f)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Remove {0}?", f.Target], L["The container no longer reaches this folder. No file is deleted."], yesText: L["Remove"], cancelText: L["Cancel"]);
+        if (ok != true) return;
+        await Run(() => Ops.RemoveFolderAsync(Name, f.Target), L["Folder removed from the container."]);
+        await LoadAsync();
     }
 
     async Task TakeSnapshot()

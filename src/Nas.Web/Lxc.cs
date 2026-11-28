@@ -30,6 +30,21 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), "LXC container settings changed", name);
     }
 
+    public async Task AddFolderAsync(string name, AddLxcFolderRequest r)
+    {
+        if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateFolder(r)) is { } e) throw new AgentException(e);
+        await agent.AddLxcFolderAsync(name, r);
+        var source = r.Path.Length == 0 ? r.Place : r.Place + "/" + r.Path;
+        await repo.AuditAsync(await ActorAsync(), "LXC container folder added", $"{name}: {source} → {r.Target} ({(r.ReadOnly ? "read only" : "read and write")})");
+    }
+
+    public async Task RemoveFolderAsync(string name, string target)
+    {
+        if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateTarget(target)) is { } e) throw new AgentException(e);
+        await agent.RemoveLxcFolderAsync(name, target);
+        await repo.AuditAsync(await ActorAsync(), "LXC container folder removed", $"{name}: {target}");
+    }
+
     static void CheckSnapshot(string name, string snapshot)
     {
         if ((LxcRules.ValidateName(name) ?? Rules.ValidateSnapshotName(snapshot)) is { } e) throw new AgentException(e);

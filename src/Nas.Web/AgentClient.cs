@@ -355,6 +355,8 @@ public class AgentClient(HttpClient http)
 
     public Task<IReadOnlyList<LxcContainer>> GetLxcContainersAsync(CancellationToken ct = default) => GetListAsync<LxcContainer>("lxc/containers", ct);
 
+    public Task<IReadOnlyList<LxcStats>> GetLxcStatsAsync(CancellationToken ct = default) => GetListAsync<LxcStats>("lxc/stats", ct);
+
     public Task<IReadOnlyList<LxcImage>> GetLxcImagesAsync(CancellationToken ct = default) => GetListAsync<LxcImage>("lxc/images", ct);
 
     public async Task<LxcDetail> GetLxcDetailAsync(string name, CancellationToken ct = default)
@@ -366,6 +368,16 @@ public class AgentClient(HttpClient http)
 
     public async Task SaveLxcSettingsAsync(string name, LxcSettings s, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PutAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/settings", s, ct), ct);
+
+    static string LxcFolderUrl(string name) => $"lxc/containers/{Uri.EscapeDataString(name)}/folders";
+
+    public Task<IReadOnlyList<LxcFolder>> GetLxcFoldersAsync(string name, CancellationToken ct = default) => GetListAsync<LxcFolder>(LxcFolderUrl(name), ct);
+
+    public async Task AddLxcFolderAsync(string name, AddLxcFolderRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync(LxcFolderUrl(name), req, ct), ct);
+
+    public async Task RemoveLxcFolderAsync(string name, string target, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"{LxcFolderUrl(name)}?target={Uri.EscapeDataString(target)}", ct), ct);
 
     static string LxcSnapshotUrl(string name) => $"lxc/containers/{Uri.EscapeDataString(name)}/snapshots";
 
@@ -565,6 +577,14 @@ public class AgentClient(HttpClient http)
 
     public async Task StackActionAsync(string name, string action, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsync($"docker/stacks/{Uri.EscapeDataString(name)}/{action}", null, ct), ct);
+
+    /// <summary>Whether a real path exists on the NAS, and whether it is a folder.</summary>
+    public async Task<PathInfo> GetPathInfoAsync(string path, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync($"files/info?path={Uri.EscapeDataString(path)}", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<PathInfo>(ct) ?? new PathInfo(false, false);
+    }
 
     public async Task<string> GetShareRootAsync(string share, CancellationToken ct = default)
     {

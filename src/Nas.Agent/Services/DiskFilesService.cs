@@ -34,6 +34,14 @@ public sealed class DiskFilesService(BackupService backup)
         return new FolderListing(path, folders, files);
     }
 
+    /// <summary>Whether a complete path exists, and whether it is a folder. Anything else, a socket for instance, counts as a file.</summary>
+    public static PathInfo Inspect(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || path[0] != '/' || path.Any(char.IsControl)) return new(false, false);
+        if (Directory.Exists(path)) return new(true, true);
+        return new(File.Exists(path), false);
+    }
+
     public void CreateFolder(CreateFolderRequest r)
     {
         var root = Root(r.Share);

@@ -1,0 +1,56 @@
+@* A path of the NAS: typed, or chosen with the folder icon. It is checked once entered. *@
+@inject NasPaths Paths
+
+<MudTextField T="string" Value="Value" ValueChanged="Enter" Label="@Label" Placeholder="@Placeholder" Variant="Variant" Margin="Margin"
+              Class="@Class" Disabled="Disabled" Error="@(error is not null)" ErrorText="@error"
+              Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Folder" OnAdornmentClick="Browse" AdornmentAriaLabel="@L["Choose a folder"]" />
+
+@code {
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public Variant Variant { get; set; } = Variant.Text;
+    [Parameter] public Margin Margin { get; set; } = Margin.None;
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    /// <summary>
+    /// For Docker: any existing folder or file, a volume name, and remote storage in the window.
+    /// Otherwise, only a folder of a share or of a mounted drive.
+    /// </summary>
+    [Parameter] public bool Docker { get; set; }
+
+    string? error;
+    int checkId; // only the last check counts: a late answer does not replace a newer one
+    bool browsing;
+
+    async Task Enter(string? text)
+    {
+        var path = NasPaths.Normalize(text);
+        await ValueChanged.InvokeAsync(path);
+        var id = ++checkId;
+        string? result = null;
+        if (path.Length > 0)
+        {
+            try
+            {
+                if (Docker) await Paths.CheckDockerAsync(path);
+                else await Paths.LocateFolderAsync(path);
+            }
+            catch (AgentException e) { result = L.Translate(e.Message); }
+            catch (HttpRequestException) { result = L["Agent unreachable."]; }
+        }
+        if (id == checkId) error = result;
+    }
+
+    async Task Browse()
+    {
+        if (Disabled || browsing) return;
+        browsing = true;
+        try
+        {
+            if (await Paths.PickAsync(Docker) is { } path) await Enter(path);
+        }
+        finally { browsing = false; }
+    }
+}

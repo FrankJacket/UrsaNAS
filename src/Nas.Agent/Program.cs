@@ -200,6 +200,9 @@ public partial class Program
         app.MapDelete("/groups/{name}", (string name, GroupService g, CancellationToken ct) =>
             Guard(async () => { await g.DeleteAsync(name, ct); return Results.NoContent(); }));
 
+        // Checks a path typed for a container. The fake mode has no NAS folders to look at.
+        app.MapGet("/files/info", (string path, IConfiguration cfg) =>
+            Results.Ok(cfg["URSANAS_FAKE"] == "1" ? new PathInfo(true, true) : DiskFilesService.Inspect(path)));
         // Un « partage » qui commence par « / » est un disque monté (USB…) : le gestionnaire de fichiers s'en occupe, sans ACL.
         app.MapGet("/acl/folders", (string share, string? path, bool? files, AclService a, DiskFilesService d, CancellationToken ct) =>
             Read(async () => Results.Ok(DiskFilesService.IsDisk(share) ? d.List(share, path ?? "", files == true) : await a.ListFoldersAsync(share, path ?? "", files == true, ct))));
@@ -316,6 +319,7 @@ public partial class Program
         // LXC containers: LxcService has its own lock for creations and deletions (a creation downloads an image).
         app.MapGet("/lxc/status", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.StatusAsync(ct))));
         app.MapGet("/lxc/containers", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ListAsync(ct))));
+        app.MapGet("/lxc/stats", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.StatsAsync(ct))));
         app.MapPost("/lxc/containers", (CreateLxcRequest r, LxcService l) =>
             Read(async () => { await l.CreateAsync(r); return Results.NoContent(); }));
         app.MapGet("/lxc/images", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ImagesAsync(ct))));
@@ -329,6 +333,11 @@ public partial class Program
             Read(async () => { await l.RestoreSnapshotAsync(name, snapshot, r.Newer ?? []); return Results.NoContent(); }));
         app.MapDelete("/lxc/containers/{name}/snapshots/{snapshot}", (string name, string snapshot, LxcService l) =>
             Read(async () => { await l.DeleteSnapshotAsync(name, snapshot); return Results.NoContent(); }));
+        app.MapGet("/lxc/containers/{name}/folders", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.FoldersAsync(name, ct))));
+        app.MapPost("/lxc/containers/{name}/folders", (string name, AddLxcFolderRequest r, LxcService l) =>
+            Read(async () => { await l.AddFolderAsync(name, r); return Results.NoContent(); }));
+        app.MapDelete("/lxc/containers/{name}/folders", (string name, string target, LxcService l) =>
+            Read(async () => { await l.RemoveFolderAsync(name, target); return Results.NoContent(); }));
         app.MapPost("/lxc/containers/{name}/{action}", (string name, string action, LxcService l, CancellationToken ct) =>
             Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>

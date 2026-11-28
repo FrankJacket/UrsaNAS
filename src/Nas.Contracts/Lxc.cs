@@ -14,7 +14,15 @@ public sealed record LxcStatus(LxcHostState State, string? Version, IReadOnlyLis
 /// <param name="Addresses">IP addresses of a running container, without the link-local ones.</param>
 /// <param name="RootFs">Folder holding the container's files.</param>
 /// <param name="Dataset">ZFS dataset UrsaNAS created for this container, if any.</param>
-public sealed record LxcContainer(string Name, string State, bool Privileged, string? Bridge, IReadOnlyList<string> Addresses, string RootFs, string? Dataset);
+/// <param name="Distribution">As the container's files tell it, "debian trixie" for example; null when unknown. Given by the list only.</param>
+/// <param name="Autostart">Started when the NAS starts. Given by the list only.</param>
+public sealed record LxcContainer(string Name, string State, bool Privileged, string? Bridge, IReadOnlyList<string> Addresses, string RootFs, string? Dataset,
+    string? Distribution = null, bool Autostart = false);
+
+/// <summary>What a running container uses.</summary>
+/// <param name="CpuMicroseconds">Processor time used since it started: the percentage comes from two of these.</param>
+/// <param name="SampleMilliseconds">When it was read, on a clock of the NAS that only moves forward.</param>
+public sealed record LxcStats(string Name, long CpuMicroseconds, long SampleMilliseconds, long MemoryBytes);
 
 /// <summary>An image of the public catalog (images.linuxcontainers.org).</summary>
 public sealed record LxcImage(string Distribution, string Release);
@@ -47,6 +55,17 @@ public sealed record CreateLxcSnapshotRequest(string Name);
 /// <param name="Newer">The more recent snapshots the user agreed to lose.</param>
 public sealed record RestoreLxcSnapshotRequest(IReadOnlyList<string> Newer);
 
+/// <summary>A folder of the NAS mounted in a container.</summary>
+/// <param name="Path">The folder on the NAS.</param>
+/// <param name="Target">Where it appears in the container.</param>
+/// <param name="Problem">Why the container cannot be started with it, if so.</param>
+public sealed record LxcFolder(string Path, string Target, bool ReadOnly, string? Problem);
+
+/// <param name="Place">A share, or the path of a mounted drive.</param>
+/// <param name="Path">The folder inside it; empty for the whole share or drive.</param>
+/// <param name="Target">Where it appears in the container.</param>
+public sealed record AddLxcFolderRequest(string Place, string Path, string Target, bool ReadOnly);
+
 public static class LxcRules
 {
     public const int MinMemoryMb = 64, MaxMemoryMb = 4 * 1024 * 1024, MaxCpus = 512, MaxSizeGb = 1024 * 1024;
@@ -71,6 +90,29 @@ public static class LxcRules
         distribution is not null && release is not null && Distribution.IsMatch(distribution) && Release.IsMatch(release);
 
     public static string? ValidateName(string? name) => IsName(name) ? null : Msg.F("Invalid container name.");
+
+    /// <summary>A path in the container: complete, without "..", and not one of the folders the system provides.</summary>
+    public static string? ValidateTarget(string? target) =>
+        target is { Length: > 1 and <= 255 } && target[0] == '/' && !target.Contains('|') && !target.Contains('\\') && !target.Any(char.IsControl)
+        && target[1..].Split('/').All(p => p is not ("" or "." or ".."))
+        && target.Split('/')[1] is not ("proc" or "sys" or "dev")
+            ? null : Msg.F("Invalid path in the container: a complete path such as /mnt/data is expected.");
+
+    public static string? ValidateFolder(AddLxcFolderRequest r)
+    {
+        if (string.IsNullOrEmpty(r.Place) || r.Path is null || r.Path.Contains('\\') || r.Path.Any(char.IsControl)
+            || (r.Path.Length > 0 && r.Path.Split('/').Any(p => p is "" or "." or "..")))
+            return Msg.F("Choose a folder.");
+        return ValidateTarget(r.Target);
+    }
+
+    /// <summary>
+    /// Processor use between two readings, counted like Docker does: 100 is one whole processor. Null when the two cannot be
+    /// compared, for example after the container was restarted.
+    /// </summary>
+    public static double? CpuPercent(LxcStats? before, LxcStats now) =>
+        before is null || now.SampleMilliseconds <= before.SampleMilliseconds || now.CpuMicroseconds < before.CpuMicroseconds
+            ? null : (now.CpuMicroseconds - before.CpuMicroseconds) / 10.0 / (now.SampleMilliseconds - before.SampleMilliseconds);
 
     public static string? ValidateSettings(LxcSettings s)
     {

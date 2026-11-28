@@ -29,6 +29,12 @@ sealed class FakeLxc
     {
         Directory.CreateDirectory(Path.Combine(_root, name));
         File.WriteAllLines(Path.Combine(_root, name, "config"), config.Append("lxc.rootfs.path = dir:" + rootfs));
+        // A container created on a disk of the fake NAS has a folder that does not exist on this machine.
+        if (rootfs.StartsWith(_root, StringComparison.Ordinal))
+        {
+            Directory.CreateDirectory(rootfs + "/etc");
+            File.WriteAllText(rootfs + "/etc/os-release", "ID=debian\nVERSION_CODENAME=trixie\n");
+        }
         _states[name] = state;
     }
 
@@ -46,6 +52,13 @@ sealed class FakeLxc
         "lxc-ls" => Ok(string.Concat(_states.Keys.Order(StringComparer.Ordinal).Select(n => n + "\n"))),
         "lxc-info" => Existing(a, n => a.Contains("-sH") ? Ok(_states[n] + "\n")
             : Ok(_states[n] == "RUNNING" ? $"10.0.3.{10 + _states.Keys.Order(StringComparer.Ordinal).ToList().IndexOf(n)}\nfe80::216:3eff:fe00:1\n" : "")),
+        // A processor 5 % busy.
+        "lxc-cgroup" => Existing(a, _ => Ok(a[^1] switch
+        {
+            "cpu.stat" => $"usage_usec {Environment.TickCount64 * 50}\n",
+            "memory.current" => "268435456\n",
+            _ => "inactive_file 33554432\n",
+        })),
         "lxc-stop" => Existing(a, n => { _states[n] = "STOPPED"; return Ok(); }),
         "lxc-wait" => Existing(a, n => _states[n] == "RUNNING" ? Ok() : Fail("timeout")),
         "lxc-destroy" => Existing(a, n =>
