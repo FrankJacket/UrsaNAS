@@ -30,6 +30,33 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), "LXC container settings changed", name);
     }
 
+    static void CheckSnapshot(string name, string snapshot)
+    {
+        if ((LxcRules.ValidateName(name) ?? Rules.ValidateSnapshotName(snapshot)) is { } e) throw new AgentException(e);
+    }
+
+    public async Task CreateSnapshotAsync(string name, string snapshot)
+    {
+        CheckSnapshot(name, snapshot);
+        await agent.CreateLxcSnapshotAsync(name, snapshot);
+        await repo.AuditAsync(await ActorAsync(), "LXC snapshot created", $"{name}@{snapshot}");
+    }
+
+    public async Task RestoreSnapshotAsync(string name, string snapshot, IReadOnlyList<string> newer)
+    {
+        CheckSnapshot(name, snapshot);
+        await agent.RestoreLxcSnapshotAsync(name, snapshot, newer);
+        await repo.AuditAsync(await ActorAsync(), "LXC snapshot restored",
+            newer.Count == 0 ? $"{name}@{snapshot}" : $"{name}@{snapshot} (-{string.Join(", -", newer)})");
+    }
+
+    public async Task DeleteSnapshotAsync(string name, string snapshot)
+    {
+        CheckSnapshot(name, snapshot);
+        await agent.DeleteLxcSnapshotAsync(name, snapshot);
+        await repo.AuditAsync(await ActorAsync(), "LXC snapshot deleted", $"{name}@{snapshot}");
+    }
+
     public async Task CreateAsync(CreateLxcRequest r)
     {
         if (LxcRules.ValidateCreate(r) is { } e) throw new AgentException(e);

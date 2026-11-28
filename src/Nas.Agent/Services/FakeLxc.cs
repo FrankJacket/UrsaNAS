@@ -10,6 +10,8 @@ sealed class FakeLxc
     readonly string _root;
     readonly HashSet<string> _enabled = new(StringComparer.Ordinal); // units started at boot
 
+    readonly List<(string FullName, long Created)> _snapshots = []; // oldest first
+
     static CommandResult Ok(string output = "") => new(0, output, "");
     static CommandResult Fail(string err) => new(1, "", err);
 
@@ -63,6 +65,38 @@ sealed class FakeLxc
         if (_states.ContainsKey(name)) return Fail($"Container {name} already exists");
         var dir = a.FirstOrDefault(x => x.StartsWith("--dir=", StringComparison.Ordinal))?["--dir=".Length..];
         Add(name, "STOPPED", File.ReadAllLines(Value(a, "-f")), dir ?? _root + "/" + name + "/rootfs");
+        return Ok();
+    }
+
+    /// <summary>The snapshot commands of zfs on the datasets of containers.</summary>
+    public static bool IsSnapshotCommand(IReadOnlyList<string> a) =>
+        a.Count > 1 && a[^1].Contains("/" + LxcService.Folder + "/", StringComparison.Ordinal)
+        && (a[0] is "snapshot" or "rollback" || a[0] == "destroy" && a[^1].Contains('@') || a[0] == "list" && a.Contains("snapshot"));
+
+    public CommandResult Zfs(IReadOnlyList<string> a)
+    {
+        var target = a[^1];
+        if (a[0] == "list")
+            return Ok(string.Concat(_snapshots.Where(s => s.FullName.StartsWith(target + "@", StringComparison.Ordinal))
+                .Select(s => $"{s.FullName}\t65536\t{s.Created}\t0\t-\n")));
+        var index = _snapshots.FindIndex(s => s.FullName == target);
+        if (a[0] == "snapshot")
+        {
+            if (index >= 0) return Fail("dataset already exists");
+            _snapshots.Add((target, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            return Ok();
+        }
+        if (index < 0) return Fail("dataset does not exist");
+        if (a[0] == "destroy") _snapshots.RemoveAt(index);
+        else
+        {
+            // rollback: the more recent snapshots of the same dataset go away, and only with -r.
+            var dataset = target[..(target.IndexOf('@') + 1)];
+            bool Newer((string FullName, long Created) s) => _snapshots.IndexOf(s) > index && s.FullName.StartsWith(dataset, StringComparison.Ordinal);
+            var newer = _snapshots.Where(Newer).ToList();
+            if (newer.Count > 0 && !a.Contains("-r")) return Fail("more recent snapshots or bookmarks exist");
+            foreach (var s in newer) _snapshots.Remove(s);
+        }
         return Ok();
     }
 

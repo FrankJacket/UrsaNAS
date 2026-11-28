@@ -36,6 +36,17 @@ public sealed record LxcSettings(bool Autostart, int? MemoryMb, int? Cpus, strin
 /// <param name="Mac">Address of the network card, kept when the network changes.</param>
 public sealed record LxcDetail(LxcContainer Container, bool Managed, LxcSettings Settings, string? Mac, int HostCpus, int HostMemoryMb);
 
+/// <summary>A snapshot of the files of a container kept in its own ZFS dataset.</summary>
+/// <param name="UsedBytes">Space only this snapshot holds.</param>
+/// <param name="Held">Protected by "zfs hold": it cannot be destroyed.</param>
+/// <param name="Cloned">Clones were made from it: it cannot be destroyed while they exist.</param>
+public sealed record LxcSnapshot(string Name, DateTimeOffset Created, long UsedBytes, bool Held, bool Cloned);
+
+public sealed record CreateLxcSnapshotRequest(string Name);
+
+/// <param name="Newer">The more recent snapshots the user agreed to lose.</param>
+public sealed record RestoreLxcSnapshotRequest(IReadOnlyList<string> Newer);
+
 public static class LxcRules
 {
     public const int MinMemoryMb = 64, MaxMemoryMb = 4 * 1024 * 1024, MaxCpus = 512, MaxSizeGb = 1024 * 1024;

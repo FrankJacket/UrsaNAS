@@ -322,6 +322,13 @@ public partial class Program
         app.MapGet("/lxc/containers/{name}", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.DetailAsync(name, ct))));
         app.MapPut("/lxc/containers/{name}/settings", (string name, LxcSettings s, LxcService l) =>
             Read(async () => { await l.SaveSettingsAsync(name, s); return Results.NoContent(); }));
+        app.MapGet("/lxc/containers/{name}/snapshots", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.SnapshotsAsync(name, ct))));
+        app.MapPost("/lxc/containers/{name}/snapshots", (string name, CreateLxcSnapshotRequest r, LxcService l) =>
+            Read(async () => { await l.CreateSnapshotAsync(name, r.Name); return Results.NoContent(); }));
+        app.MapPost("/lxc/containers/{name}/snapshots/{snapshot}/restore", (string name, string snapshot, RestoreLxcSnapshotRequest r, LxcService l) =>
+            Read(async () => { await l.RestoreSnapshotAsync(name, snapshot, r.Newer ?? []); return Results.NoContent(); }));
+        app.MapDelete("/lxc/containers/{name}/snapshots/{snapshot}", (string name, string snapshot, LxcService l) =>
+            Read(async () => { await l.DeleteSnapshotAsync(name, snapshot); return Results.NoContent(); }));
         app.MapPost("/lxc/containers/{name}/{action}", (string name, string action, LxcService l, CancellationToken ct) =>
             Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>

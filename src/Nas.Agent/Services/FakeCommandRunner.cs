@@ -93,8 +93,10 @@ public sealed class FakeCommandRunner : ICommandRunner
                 return FakeSystemctl(a);
             case "lxc-ls" or "lxc-info" or "lxc-stop" or "lxc-wait" or "lxc-destroy" or "lxc-create":
                 return Lxc.Run(cmd, a);
-            case "sh" when a.Count > 3 && a[3] == "lxc-create":
-                return Lxc.Run("lxc-create", a.Skip(4).ToList());
+            case "sh" when a.Contains("lxc-create"):
+                return Lxc.Run("lxc-create", a.SkipWhile(x => x != "lxc-create").Skip(1).ToList());
+            case "zfs" when FakeLxc.IsSnapshotCommand(a):
+                return Lxc.Zfs(a);
             case "zfs" when a is ["get", .., "mountpoint", var ds] && ds.Contains("/" + LxcService.Folder + "/", StringComparison.Ordinal):
                 return Ok(Path.Combine(Path.GetTempPath(), "ursanas-fake-pools", ds).Replace((char)92, (char)47) + "\n");
             default:

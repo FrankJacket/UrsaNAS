@@ -124,8 +124,20 @@ else
 
     async Task Delete(LxcContainer c)
     {
+        var message = L["The container and all the files it holds are deleted for good."];
+        if (c.Dataset is not null)
+        {
+            // The confirmation must say what else goes: without the list, nothing is deleted.
+            try
+            {
+                var snapshots = await Agent.GetLxcSnapshotsAsync(c.Name);
+                if (snapshots.Count > 0) message += " " + L["Snapshots deleted with it: {0}.", snapshots.Count];
+            }
+            catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); return; }
+            catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); return; }
+        }
         var ok = await Dialogs.ShowMessageBoxAsync(L["Delete {0}?", c.Name],
-            L["The container and all the files it holds are deleted for good."],
+            message,
             yesText: L["Delete"], cancelText: L["Cancel"]);
         if (ok == true) await Act(c, "remove", L["{0} deleted.", c.Name]);
     }

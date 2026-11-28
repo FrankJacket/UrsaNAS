@@ -128,6 +128,7 @@ A system container behaves like a small Linux machine that shares the NAS's kern
 - **Storage location**: the system disk (`/var/lib/lxc`), a mounted disk formatted in ext4, XFS or Btrfs (folder `ursanas-lxc/<name>`), or a ZFS pool (one dataset per container, `<pool>/ursanas-lxc/<name>`). The configuration of every container stays in `/var/lib/lxc`.
 - **Start, shut down** (a container that does not stop in time keeps running), **power off** and **delete** (only when stopped). Containers are started through the `lxc@<name>` systemd service, so they keep running when UrsaNAS restarts.
 - **Settings** (page of a container): *start at boot* (through the `lxc@<name>` service, with a drop-in `ursanas.conf` that makes it wait for its bridge and for the disk holding its files), a **memory** limit (swap is then blocked), a **processor** limit (a share of computing time: the container still sees every processor), the **network**, and, in a ZFS dataset, a **maximum size** (`refquota`). Start at boot and size apply at once; the others need a stopped container. UrsaNAS changes only the lines it manages and keeps the previous file as `config.ursanas-bak`. Only containers created by UrsaNAS (marked `# ursanas.managed = true` in their configuration) have settings.
+- **Snapshots** (ZFS pool only): take one (also while running), restore (stopped container; ZFS destroys the more recent snapshots, which the confirmation lists) and delete. They hold the container's files, not its settings, and `refquota` does not count them. Held or cloned snapshots are never destroyed. Deleting the container also deletes its snapshots, after checking that nothing prevents it. The scheduled ZFS snapshot task can target a container's dataset.
 - **Terminal**: a root shell inside a running container, in the same window or in a window of its own. Opening and closing a session are written to the audit log.
 - Containers created outside UrsaNAS in `/var/lib/lxc` are listed too.
 
@@ -223,3 +224,4 @@ Texts are written in English in the code, for example `L["Save"]`. Each text nee
 | `Docker:IntervalSeconds` | `10` | How often the web interface checks whether Docker is available |
 | `Docker:Binary` | `docker` | Docker command to run (`docker-missing` simulates a machine without Docker in fake mode) |
 | `Lxc:Path` | `/var/lib/lxc` | Folder holding the configuration of the LXC containers (agent) |
+| `Lxc:CacheDir` | `/var/cache/ursanas-lxc` | Image cache of unprivileged LXC containers, owned by their root account; privileged ones use LXC's own cache (agent) |

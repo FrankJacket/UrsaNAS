@@ -367,6 +367,19 @@ public class AgentClient(HttpClient http)
     public async Task SaveLxcSettingsAsync(string name, LxcSettings s, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PutAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/settings", s, ct), ct);
 
+    static string LxcSnapshotUrl(string name) => $"lxc/containers/{Uri.EscapeDataString(name)}/snapshots";
+
+    public Task<IReadOnlyList<LxcSnapshot>> GetLxcSnapshotsAsync(string name, CancellationToken ct = default) => GetListAsync<LxcSnapshot>(LxcSnapshotUrl(name), ct);
+
+    public async Task CreateLxcSnapshotAsync(string name, string snapshot, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync(LxcSnapshotUrl(name), new CreateLxcSnapshotRequest(snapshot), ct), ct);
+
+    public async Task RestoreLxcSnapshotAsync(string name, string snapshot, IReadOnlyList<string> newer, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync($"{LxcSnapshotUrl(name)}/{Uri.EscapeDataString(snapshot)}/restore", new RestoreLxcSnapshotRequest(newer), ct), ct);
+
+    public async Task DeleteLxcSnapshotAsync(string name, string snapshot, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"{LxcSnapshotUrl(name)}/{Uri.EscapeDataString(snapshot)}", ct), ct);
+
     public async Task CreateLxcAsync(CreateLxcRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("lxc/containers", req, ct), ct);
 

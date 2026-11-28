@@ -52,6 +52,45 @@
             </MudSimpleTable>
         </MudTabPanel>
 
+        <MudTabPanel Text="@L["Snapshots"]">
+            @if (c.Dataset is null)
+            {
+                <MudAlert Severity="Severity.Info">@L["Snapshots are only available for containers stored in a ZFS pool."]</MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Class="mb-3">@L["A snapshot keeps the container's files as they are now, not its settings. It stays in the same pool, so it is not a backup, and it is not counted in the maximum size."]</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="busy" OnClick="TakeSnapshot" Class="mb-3">@L["Take a snapshot"]</MudButton>
+                @if (!Stopped)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@L["Stop the container to restore a snapshot."]</MudAlert>
+                }
+                @if (snapshotError is not null)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">@snapshotError</MudAlert>
+                }
+                <MudSimpleTable Dense="true" Hover="true">
+                    <thead><tr><th>@L["Name"]</th><th>@L["Created on"]</th><th>@L["Own space"]</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var s in snapshots.Reverse())
+                        {
+                            var snap = s;
+                            <tr>
+                                <td style="word-break:break-all"><b>@snap.Name</b></td>
+                                <td>@Fmt.Dt(snap.Created.UtcDateTime)</td>
+                                <td>@Fmt.Size(snap.UsedBytes, L.Lang)</td>
+                                <td style="text-align:right; white-space:nowrap">
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(busy || !Stopped)" OnClick="() => RestoreSnapshot(snap)">@L["Restore"]</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="busy" OnClick="() => DeleteSnapshot(snap)">@L["Delete"]</MudButton>
+                                </td>
+                            </tr>
+                        }
+                        @if (snapshots.Count == 0 && snapshotError is null) { <tr><td colspan="4">@L["No snapshots."]</td></tr> }
+                    </tbody>
+                </MudSimpleTable>
+            }
+        </MudTabPanel>
+
         <MudTabPanel Text="@L["Settings"]">
             @if (!detail.Managed)
             {
@@ -107,6 +146,8 @@ else if (error is null)
     bool busy, dirty, autostart;
     int? memoryMb, cpus, sizeGb;
     string bridge = "";
+    IReadOnlyList<LxcSnapshot> snapshots = []; // oldest first
+    string? snapshotError;
 
     bool Stopped => detail?.Container.State == "stopped";
     bool Running => detail?.Container.State == "running";
@@ -121,9 +162,48 @@ else if (error is null)
             detail = await Agent.GetLxcDetailAsync(Name);
             error = null;
             if (!dirty) ResetForm();
+            if (detail.Container.Dataset is not null) await LoadSnapshotsAsync();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+    }
+
+    async Task LoadSnapshotsAsync()
+    {
+        try { snapshots = await Agent.GetLxcSnapshotsAsync(Name); snapshotError = null; }
+        catch (AgentException e) { snapshots = []; snapshotError = L.Translate(e.Message); }
+    }
+
+    async Task TakeSnapshot()
+    {
+        var parameters = new DialogParameters<DockerNameDialog>
+        {
+            { x => x.Label, L["Snapshot name"] }, { x => x.ButtonText, L["Take a snapshot"] },
+            { x => x.Action, (Func<string, Task>)(n => Ops.CreateSnapshotAsync(Name, n)) },
+        };
+        if (!Stopped) parameters.Add(x => x.Helper, L["The container is running: the snapshot will be like its files after a power cut."]);
+        var dialog = await Dialogs.ShowAsync<DockerNameDialog>(L["Take a snapshot"], parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        if (await dialog.Result is { Canceled: false }) { Snack.Add(L["Snapshot created."], Severity.Success); await LoadAsync(); }
+    }
+
+    async Task RestoreSnapshot(LxcSnapshot s)
+    {
+        // Going back to a snapshot destroys the more recent ones: the agent only does it if they are the ones shown here.
+        var newer = snapshots.SkipWhile(x => x.Name != s.Name).Skip(1).Select(x => x.Name).ToList();
+        var message = L["The files of the container go back to this snapshot: everything done since is lost."];
+        if (newer.Count > 0) message += " " + L["These more recent snapshots are deleted: {0}.", string.Join(", ", newer)];
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Restore {0}?", s.Name], message, yesText: L["Restore"], cancelText: L["Cancel"]);
+        if (ok != true) return;
+        await Run(() => Ops.RestoreSnapshotAsync(Name, s.Name, newer), L["Snapshot restored."]);
+        await LoadAsync();
+    }
+
+    async Task DeleteSnapshot(LxcSnapshot s)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Delete {0}?", s.Name], L["The snapshot is deleted; the container itself is not changed."], yesText: L["Delete"], cancelText: L["Cancel"]);
+        if (ok != true) return;
+        await Run(() => Ops.DeleteSnapshotAsync(Name, s.Name), L["Snapshot deleted."]);
+        await LoadAsync();
     }
 
     void ResetForm()

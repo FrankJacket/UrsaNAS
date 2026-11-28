@@ -91,6 +91,17 @@ public static class LxcParser
     }
 
     /// <summary>Output of <c>lxc-info -iH</c>: one address per line. Link-local addresses are left out.</summary>
+    /// <summary>"zfs list -H -p -o name,used,creation,userrefs,clones" for the snapshots of one dataset.</summary>
+    public static IReadOnlyList<LxcSnapshot> Snapshots(string text, string dataset) =>
+        text.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Split('\t'))
+            .Where(c => c.Length >= 5 && c[0].StartsWith(dataset + "@", StringComparison.Ordinal))
+            .Select(c => new LxcSnapshot(c[0][(dataset.Length + 1)..], DateTimeOffset.FromUnixTimeSeconds(Number(c[2])), Number(c[1]),
+                Number(c[3]) > 0, c[4].Trim() is not ("" or "-")))
+            .ToList();
+
+    static long Number(string text) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : 0;
+
     public static IReadOnlyList<string> Addresses(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(a => !a.StartsWith("fe80:", StringComparison.OrdinalIgnoreCase) && !a.StartsWith("169.254.", StringComparison.Ordinal))
@@ -102,7 +113,7 @@ public static class LxcParser
 /// lxc@ systemd unit of the LXC package, so that it keeps running when the agent restarts (an update, for example).
 /// The configuration of every container is in <c>Lxc:Path</c>; its files can be elsewhere (mounted disk or ZFS dataset).
 /// </summary>
-public sealed class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg)
+public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg)
 {
     /// <summary>First host user ID given to the root of unprivileged containers. They all share this range.</summary>
     public const int IdBase = 1_000_000;
@@ -111,7 +122,7 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
     public const string Folder = "ursanas-lxc";
 
     readonly SemaphoreSlim _gate = new(1, 1); // creations and deletions; starting and stopping do not wait for a download
-    readonly SemaphoreSlim _configGate = new(1, 1); // changes of an existing container; saving settings does not wait for a download
+    readonly SemaphoreSlim _configGate = new(1, 1); // changes of an existing container; they do not wait for a download
 
     bool Fake => cfg["URSANAS_FAKE"] == "1";
     public static string FakeRoot => Path.Combine(Path.GetTempPath(), "ursanas-fake-lxc").Replace((char)92, (char)47);
@@ -120,6 +131,7 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
     string SubUid => cfg["Lxc:SubUid"] ?? (Fake ? Path.Combine(FakeRoot, ".subuid") : "/etc/subuid");
     string SubGid => cfg["Lxc:SubGid"] ?? (Fake ? Path.Combine(FakeRoot, ".subgid") : "/etc/subgid");
     string NetDir => cfg["Vm:NetDir"] ?? "/sys/class/net";
+    string UnprivilegedCache => cfg["Lxc:CacheDir"] ?? (Fake ? FakeRoot + "/.cache" : "/var/cache/ursanas-lxc");
     string UnitDir => cfg["Lxc:UnitDir"] ?? (Fake ? FakeRoot + "/.units" : "/etc/systemd/system");
 
     // ---- State
@@ -368,7 +380,12 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
         if (!(await NamesAsync(ct)).Contains(name)) throw new OperationException(Msg.F("The container “{0}” does not exist.", name));
         switch (action)
         {
-            case "start": await StartAsync(name, ct); break;
+            case "start":
+                // Not while its files are being restored or its configuration rewritten.
+                await _configGate.WaitAsync(ct);
+                try { await StartAsync(name, ct); }
+                finally { _configGate.Release(); }
+                break;
             // --nokill: a container that does not stop in time is left running, so that "Power off" stays the user's choice.
             case "shutdown": await Ok("lxc-stop", ["-n", name, "-t", "60", "--nokill"], "Shutting the container down", ct); break;
             case "stop": await Ok("lxc-stop", ["-n", name, "-k"], "Powering the container off", ct); break;
@@ -408,14 +425,21 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
         var ct = CancellationToken.None; // a deletion is not abandoned halfway
         if (await StateAsync(name, ct) != "stopped") throw new OperationException(Msg.F("Stop the container before deleting it."));
         var config = ReadConfig(name);
+        // Only a dataset that has the exact shape UrsaNAS creates for this container is destroyed, never with -r.
+        var dataset = config.Dataset is { } ds && IsOwnDataset(ds, name) ? ds : null;
+        var snapshots = dataset is null ? null : await CheckDatasetRemovalAsync(dataset, ct);
         await Ok("lxc-destroy", ["-n", name], "Deleting the container", ct);
         // Nothing must be left that would start, or hold back, a later container of the same name.
         if (await UnitEnabledAsync(name, ct)) await run.RunAsync("systemctl", ["disable", Unit(name)], ct: ct);
         await RemoveDropInAsync(name, ct);
         await run.RunAsync("systemctl", ["reset-failed", Unit(name)], ct: ct);
-        // Only a dataset that has the exact shape UrsaNAS creates for this container is destroyed, without -r.
-        if (config.Dataset is { } ds && IsOwnDataset(ds, name))
-            await Ok("zfs", ["destroy", ds], "Deleting the container's dataset", ct);
+        if (dataset is not null)
+        {
+            if (snapshots is null) return; // the dataset was already gone
+            foreach (var s in snapshots)
+                await Ok("zfs", ["destroy", dataset + "@" + s.Name], "Deleting the snapshot", ct);
+            await Ok("zfs", ["destroy", dataset], "Deleting the container's dataset", ct);
+        }
         else if (OwnFolder(config.RootFs, name) is { } folder)
             try { Directory.Delete(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only when empty
     }
@@ -487,7 +511,13 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
             var args = new List<string> { "-n", r.Name, "-f", conf };
             if (rootfs is not null) args.AddRange(["-B", "dir", "--dir=" + rootfs]);
             args.AddRange(["-t", "download", "--", "-d", r.Distribution, "-r", r.Release, "-a", "amd64"]);
-            try { await Ok("sh", WithUmask("lxc-create", args), "Creating the container", ct); }
+            string[] command = ["lxc-create", .. args];
+            if (!r.Privileged)
+            {
+                await PrepareImageCacheAsync(ct);
+                command = ["env", "LXC_CACHE_PATH=" + UnprivilegedCache, .. command];
+            }
+            try { await Ok("sh", WithUmask(command[0], command[1..]), "Creating the container", ct); }
             catch
             {
                 await run.RunAsync("lxc-destroy", ["-n", r.Name], ct: ct);
@@ -538,6 +568,18 @@ public sealed class LxcService(ICommandRunner run, VmService vm, BackupService b
         for (var d = ParentOf(folder); d.Length > 1 && Path.GetDirectoryName(d) is not null; d = ParentOf(d)) above.Add(d);
         if (above.Count > 0) await Ok("chmod", ["o+x", .. above], "Preparing the container folder", ct);
         if (!privileged) await Ok("chown", [$"{IdBase}:{IdBase}", rootfs], "Preparing the container folder", ct);
+    }
+
+    /// <summary>
+    /// For an unprivileged container, the download template runs as the container's root: it cannot write to the system's image
+    /// cache. It gets a cache of its own, so that privileged containers never use images from a folder this account can change.
+    /// </summary>
+    async Task PrepareImageCacheAsync(CancellationToken ct)
+    {
+        var cache = UnprivilegedCache;
+        Directory.CreateDirectory(cache);
+        await Ok("chmod", ["0755", cache], "Preparing the image cache", ct);
+        await Ok("chown", [$"{IdBase}:{IdBase}", cache], "Preparing the image cache", ct);
     }
 
     // Always with "/", so that the tests also run on Windows.

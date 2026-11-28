@@ -95,6 +95,9 @@ public class LxcServiceTests : IDisposable
     bool _createFails;
     bool _unitEnabled, _quotaFails;
     string _quota = "0"; // refquota in bytes, as "zfs get -p" prints it
+    string _snapshotList = ""; // what "zfs list -t snapshot" prints
+    string _datasetList = ""; // the dataset and what it contains
+    string? _datasetListError;
 
     string LxcPath => _dir + "/lxc";
     string SubUid => _dir + "/subuid";
@@ -114,6 +117,7 @@ public class LxcServiceTests : IDisposable
             ["Lxc:SubUid"] = SubUid,
             ["Lxc:SubGid"] = SubGid,
             ["Lxc:UnitDir"] = _dir + "/units",
+            ["Lxc:CacheDir"] = _dir + "/image-cache",
             ["Vm:NetDir"] = _dir + "/net",
             ["Backup:Roots:0"] = _dir + "/mnt",
             ["Backup:RequireMountPoint"] = "false",
@@ -143,6 +147,9 @@ public class LxcServiceTests : IDisposable
                 File.WriteAllText(LxcPath + "/" + name + "/config", _createdConfig);
                 _containers.Add(name);
                 return new(0, "", "");
+            case "zfs" when c.Args[0] == "list" && c.Args.Contains("snapshot"): return new(0, _snapshotList, "");
+            case "zfs" when c.Args[0] == "list" && c.Args.Contains("filesystem,volume"):
+                return _datasetListError is { } error ? new(1, "", error) : new(0, _datasetList, "");
             case "zfs" when c.Args[0] == "list": return new(1, "", "dataset does not exist");
             case "zfs" when c.Args.Contains("refquota"): return new(0, _quota + "\n", "");
             case "zfs" when c.Args[0] == "get": return new(0, _dir + "/pool/" + c.Args[^1] + "\n", "");
@@ -188,7 +195,12 @@ public class LxcServiceTests : IDisposable
         await _svc.CreateAsync(new("web", "debian", "trixie"));
 
         var create = Assert.Single(_run.Calls, c => c.File == "sh");
-        Assert.Equal(["-c", "umask 022 && exec \"$@\"", "sh", "lxc-create", "-n", "web", "-f"], create.Args.Take(7));
+        Assert.Equal(["-c", "umask 022 && exec \"$@\"", "sh", "env", "LXC_CACHE_PATH=" + _dir + "/image-cache", "lxc-create", "-n", "web", "-f"],
+            create.Args.Take(9));
+        // The unprivileged download runs as the container's root, which must own the cache it writes to.
+        Assert.True(Directory.Exists(_dir + "/image-cache"));
+        Assert.Contains("chmod 0755 " + _dir + "/image-cache", Commands("chmod"));
+        Assert.Contains("chown 1000000:1000000 " + _dir + "/image-cache", Commands("chown"));
         Assert.Equal(["-t", "download", "--", "-d", "debian", "-r", "trixie", "-a", "amd64"], create.Args.TakeLast(9));
         Assert.DoesNotContain("-B", create.Args);
         Assert.Contains("lxc.net.0.link = lxcbr0", _createdConfig);
@@ -204,6 +216,11 @@ public class LxcServiceTests : IDisposable
         Assert.Contains("lxc.net.0.link = br0", _createdConfig);
         Assert.DoesNotContain("lxc.idmap", _createdConfig);
         Assert.False(File.Exists(SubUid));
+        // A privileged container keeps the system cache.
+        var args = Assert.Single(_run.Calls, c => c.File == "sh").Args;
+        Assert.DoesNotContain(args, a => a.StartsWith("LXC_CACHE_PATH=", StringComparison.Ordinal));
+        Assert.Equal("lxc-create", args[3]);
+        Assert.False(Directory.Exists(_dir + "/image-cache"));
     }
 
     [Fact]
@@ -290,7 +307,157 @@ public class LxcServiceTests : IDisposable
     {
         Existing("web", "lxc.rootfs.path = dir:/tank/ursanas-lxc/web/rootfs", "# ursanas.dataset = tank/ursanas-lxc/web");
         await _svc.ActionAsync("web", "remove");
-        Assert.Equal(["lxc-destroy -n web", "zfs destroy tank/ursanas-lxc/web"], Commands("lxc-destroy", "zfs"));
+        Assert.Equal(["lxc-destroy -n web", "zfs destroy tank/ursanas-lxc/web"], Changes("lxc-destroy", "zfs"));
+    }
+
+    // ---- Snapshots
+
+    const string Dataset = "tank/ursanas-lxc/web";
+
+    void InDataset() => Existing("web", "lxc.rootfs.path = dir:/tank/ursanas-lxc/web/rootfs", "# ursanas.dataset = " + Dataset);
+
+    static string Snapshot(string name, long created, int holds = 0, string clones = "-") =>
+        $"{Dataset}@{name}\t4096\t{created}\t{holds}\t{clones}\n";
+
+    /// <summary>The commands run, without the ones that only read.</summary>
+    IEnumerable<string> Changes(params string[] files) =>
+        Commands(files).Where(c => !c.StartsWith("zfs list ", StringComparison.Ordinal) && !c.StartsWith("zfs get ", StringComparison.Ordinal));
+
+    [Fact]
+    public void Snapshots_of_the_dataset_alone_are_read()
+    {
+        var list = LxcParser.Snapshots(Snapshot("a", 100) + Snapshot("b", 200, holds: 1) + Snapshot("c", 300, clones: "tank/copy")
+            + Snapshot("d", 400, clones: "") + "tank/ursanas-lxc/web/child@x\t1\t1\t0\t-\n", Dataset);
+        Assert.Equal(["a", "b", "c", "d"], list.Select(s => s.Name));
+        Assert.Equal([false, true, false, false], list.Select(s => s.Held));
+        Assert.Equal([false, false, true, false], list.Select(s => s.Cloned));
+        Assert.Equal((4096L, DateTimeOffset.FromUnixTimeSeconds(100)), (list[0].UsedBytes, list[0].Created));
+    }
+
+    [Fact]
+    public async Task A_container_outside_zfs_has_no_snapshots()
+    {
+        Existing("web");
+        Assert.Empty(await _svc.SnapshotsAsync("web"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateSnapshotAsync("web", "before"));
+        Assert.DoesNotContain(_run.Calls, c => c.File == "zfs");
+    }
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a@b")]
+    [InlineData("a%b")]
+    [InlineData("a,b")]
+    [InlineData("-r")]
+    public async Task A_snapshot_name_cannot_name_something_else(string snapshot)
+    {
+        InDataset();
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateSnapshotAsync("web", snapshot));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteSnapshotAsync("web", snapshot));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RestoreSnapshotAsync("web", snapshot, []));
+        Assert.Empty(_run.Calls);
+    }
+
+    [Fact]
+    public async Task A_snapshot_can_be_taken_while_the_container_runs()
+    {
+        InDataset();
+        _state = "RUNNING";
+        await _svc.CreateSnapshotAsync("web", "before");
+        Assert.Equal(["zfs snapshot " + Dataset + "@before"], Changes("zfs"));
+    }
+
+    [Fact]
+    public async Task Restoring_needs_a_stopped_container()
+    {
+        InDataset();
+        _snapshotList = Snapshot("a", 100);
+        _state = "RUNNING";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RestoreSnapshotAsync("web", "a", []));
+        Assert.Empty(Changes("zfs"));
+    }
+
+    [Fact]
+    public async Task Restoring_the_latest_snapshot_destroys_nothing_else()
+    {
+        InDataset();
+        _snapshotList = Snapshot("a", 100) + Snapshot("b", 200);
+        await _svc.RestoreSnapshotAsync("web", "b", []);
+        Assert.Equal(["zfs rollback " + Dataset + "@b"], Changes("zfs"));
+    }
+
+    [Fact]
+    public async Task Restoring_an_older_snapshot_needs_the_list_of_what_is_lost()
+    {
+        InDataset();
+        _snapshotList = Snapshot("a", 100) + Snapshot("b", 200) + Snapshot("c", 300);
+        // "c" appeared after the user was asked.
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RestoreSnapshotAsync("web", "a", ["b"]));
+        Assert.Empty(Changes("zfs"));
+
+        await _svc.RestoreSnapshotAsync("web", "a", ["c", "b"]);
+        Assert.Equal(["zfs rollback -r " + Dataset + "@a"], Changes("zfs"));
+    }
+
+    [Theory]
+    [InlineData(1, "-")]
+    [InlineData(0, "tank/copy")]
+    public async Task A_held_or_cloned_snapshot_is_never_destroyed(int holds, string clones)
+    {
+        InDataset();
+        _snapshotList = Snapshot("a", 100) + Snapshot("b", 200, holds, clones);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteSnapshotAsync("web", "b"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RestoreSnapshotAsync("web", "a", ["b"]));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "remove"));
+        Assert.Empty(Changes("lxc-destroy", "zfs"));
+    }
+
+    [Fact]
+    public async Task Only_a_listed_snapshot_is_deleted()
+    {
+        InDataset();
+        _snapshotList = Snapshot("a", 100);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteSnapshotAsync("web", "b"));
+        await _svc.DeleteSnapshotAsync("web", "a");
+        Assert.Equal(["zfs destroy " + Dataset + "@a"], Changes("zfs"));
+    }
+
+    [Fact]
+    public async Task Deleting_a_container_deletes_its_snapshots_one_by_one()
+    {
+        InDataset();
+        _datasetList = Dataset + "\n";
+        _snapshotList = Snapshot("a", 100) + Snapshot("b", 200);
+        await _svc.ActionAsync("web", "remove");
+        Assert.Equal(["lxc-destroy -n web", "zfs destroy " + Dataset + "@a", "zfs destroy " + Dataset + "@b", "zfs destroy " + Dataset],
+            Changes("lxc-destroy", "zfs"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_erased_when_the_dataset_contains_another_one()
+    {
+        InDataset();
+        _datasetList = Dataset + "\n" + Dataset + "/data\n";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "remove"));
+        Assert.Empty(Changes("lxc-destroy", "zfs"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_erased_when_the_dataset_cannot_be_read()
+    {
+        InDataset();
+        _datasetListError = "pool is suspended";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "remove"));
+        Assert.Empty(Changes("lxc-destroy", "zfs"));
+    }
+
+    [Fact]
+    public async Task A_container_whose_dataset_is_gone_can_still_be_deleted()
+    {
+        InDataset();
+        _datasetListError = "cannot open 'tank/ursanas-lxc/web': dataset does not exist";
+        await _svc.ActionAsync("web", "remove");
+        Assert.Equal(["lxc-destroy -n web"], Changes("lxc-destroy", "zfs"));
     }
 
     [Theory]
@@ -538,5 +705,14 @@ public class LxcServiceTests : IDisposable
         await svc.ActionAsync("demo", "stop");
         await svc.ActionAsync("demo", "remove");
         Assert.DoesNotContain(await svc.ListAsync(), c => c.Name == "demo");
+
+        await svc.CreateAsync(new("zed", "debian", "trixie", Pool: "tank"));
+        await svc.CreateSnapshotAsync("zed", "one");
+        await svc.CreateSnapshotAsync("zed", "two");
+        await svc.RestoreSnapshotAsync("zed", "one", ["two"]);
+        Assert.Equal("one", Assert.Single(await svc.SnapshotsAsync("zed")).Name);
+        await svc.DeleteSnapshotAsync("zed", "one");
+        Assert.Empty(await svc.SnapshotsAsync("zed"));
+        await svc.ActionAsync("zed", "remove");
     }
 }
