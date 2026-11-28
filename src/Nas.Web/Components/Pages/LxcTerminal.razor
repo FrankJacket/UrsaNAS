@@ -1,0 +1,19 @@
+@page "/lxc/terminal/{Name}"
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+    <MudText Typo="Typo.h5">@L["Terminal"] · @Name</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@(Nav is null ? "/lxc" : null)" OnClick="@(() => Nav?.ShowList())">@L["Back to the containers"]</MudButton>
+</MudStack>
+<div style="@(InWindow ? "flex:1 1 auto; min-height:360px" : "height:75vh"); border-radius:8px; overflow:hidden">
+    <TerminalView @key="Name" Container="@Name" />
+</div>
+
+@code {
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+
+    /// <summary>Navigation inside the containers window; absent when the page is opened on its own.</summary>
+    [CascadingParameter] LxcNav? Nav { get; set; }
+
+    [Parameter] public string Name { get; set; } = "";
+}

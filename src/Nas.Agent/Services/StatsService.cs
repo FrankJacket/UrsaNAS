@@ -62,7 +62,7 @@ public static partial class StatsParser
         return (rx, tx);
     }
 
-    [GeneratedRegex("^(lo|docker\\d*|veth.*|br-.*|virbr.*|tun\\d*|tap.*)$")]
+    [GeneratedRegex("^(lo|docker\\d*|veth.*|br-.*|virbr.*|lxcbr.*|tun\\d*|tap.*)$")]
     private static partial Regex IgnoredInterface();
 
     [GeneratedRegex("^(sd[a-z]+|vd[a-z]+|hd[a-z]+|xvd[a-z]+|nvme\\d+n\\d+|mmcblk\\d+)$")]

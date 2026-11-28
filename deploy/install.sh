@@ -84,7 +84,7 @@ for p in "$SRC/Nas.Agent/Nas.Agent" "$SRC/Nas.Web/Nas.Web"; do
   [ "$(od -An -tx1 -j18 -N1 "$p" | tr -d ' ')" = "$ELF_MACHINE" ] || die "this package was not built for this machine ($ARCH): $p"
 done
 if [ "$ARCH" = arm64 ]; then
-  warn "ARM64 is not officially supported. ZFS and virtual machine support are not installed, and UrsaNAS cannot update itself."
+  warn "ARM64 is not officially supported. ZFS, virtual machine and LXC support are not installed, and UrsaNAS cannot update itself."
   WITH_ZFS=0
 fi
 MEM_MB=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 0)
@@ -159,6 +159,38 @@ if [ "$ARCH" = amd64 ]; then
   say "Installing virtual machine support (KVM / libvirt)"
   apt_install qemu-system-x86 libvirt-daemon-system libvirt-clients virtinst ovmf swtpm || warn "libvirt could not be installed"
   [ -e /dev/kvm ] || warn "/dev/kvm is missing: enable virtualization in the BIOS (or nested virtualization if this machine is itself a VM)"
+fi
+
+# ---------------------------------------------------------------- LXC containers
+if [ "$ARCH" = amd64 ]; then
+  say "Installing LXC containers"
+  # lxc-templates, wget, gnupg: images are downloaded and their signature checked      lxcfs: containers see their own limits
+  # dnsmasq-base: DHCP and DNS of the private network (lxcbr0)                         uidmap: unprivileged containers
+  if apt_install lxc lxc-templates dnsmasq-base lxcfs uidmap gnupg wget; then
+    # The private network is not switched on by every distribution.
+    if grep -q "^USE_LXC_BRIDGE=" /etc/default/lxc-net 2>/dev/null; then
+      sed -i "s/^USE_LXC_BRIDGE=.*/USE_LXC_BRIDGE=\"true\"/" /etc/default/lxc-net
+    else
+      echo "USE_LXC_BRIDGE=\"true\"" >> /etc/default/lxc-net
+    fi
+    systemctl enable lxc-net >/dev/null 2>&1 || true
+    # Restarted only when the network is missing: running containers are plugged into it.
+    [ -e /sys/class/net/lxcbr0 ] || systemctl restart lxc-net || warn "the private LXC network (lxcbr0) could not be started"
+    systemctl enable --now lxcfs >/dev/null 2>&1 || warn "lxcfs could not be started"
+    # User IDs of unprivileged containers (same range as the agent): reserved now, so that no new account is given a part of it.
+    for f in /etc/subuid /etc/subgid; do
+      touch "$f"
+      grep -qx "root:1000000:65536" "$f" && continue
+      if awk -F: "\$2 < 1065536 && \$2 + \$3 > 1000000 { used = 1 } END { exit !used }" "$f"; then
+        warn "$f: the user ID range of unprivileged containers (1000000-1065535) is already used; only privileged containers will work"
+      else
+        [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+        echo "root:1000000:65536" >> "$f"
+      fi
+    done
+  else
+    warn "LXC could not be installed (containers will be unavailable)"
+  fi
 fi
 
 # ---------------------------------------------------------------- rclone (OneDrive, Dropbox)

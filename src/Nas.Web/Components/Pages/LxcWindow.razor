@@ -1,0 +1,20 @@
+@* "LXC containers" window: the list and the terminal of a container follow one another without leaving the window. *@
+<CascadingValue Value="nav" IsFixed="true">
+    <div class="desk-body" style="height:100%">
+        @if (terminal is not null)
+        {
+            <DynamicComponent @key="@("terminal:" + terminal)" Type="typeof(LxcTerminal)" Parameters="@(new Dictionary<string, object> { ["Name"] = terminal })" />
+        }
+        else
+        {
+            <DynamicComponent @key="@("list")" Type="typeof(LxcContainers)" />
+        }
+    </div>
+</CascadingValue>
+
+@code {
+    string? terminal;
+    LxcNav nav = default!;
+
+    protected override void OnInitialized() => nav = new LxcNav(n => { terminal = n; StateHasChanged(); });
+}

@@ -108,7 +108,7 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
         {
             return Directory.EnumerateDirectories(NetDir).Where(d => Directory.Exists(Path.Combine(d, "bridge"))).Select(Path.GetFileName)
                 .Where(n => n is { Length: > 0 } && !n.StartsWith("virbr", StringComparison.Ordinal) && !n.StartsWith("docker", StringComparison.Ordinal)
-                    && !n.StartsWith("br-", StringComparison.Ordinal)).Select(n => n!).Order().ToList();
+                    && !n.StartsWith("br-", StringComparison.Ordinal) && n != LxcRules.NatBridge).Select(n => n!).Order().ToList();
         }
         catch (IOException) { return []; }
         catch (UnauthorizedAccessException) { return []; }

@@ -1,0 +1,116 @@
+@inject AgentClient Agent
+@inject LxcOperations Ops
+
+<MudDialog>
+    <DialogContent>
+        @if (error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
+        }
+        <MudTextField @bind-Value="name" Label="@L["Name"]" Immediate="true" Disabled="busy" AutoFocus="true" />
+        <MudStack Row="true" Class="mt-2">
+            <MudSelect T="string" Value="distribution" ValueChanged="DistributionChanged" Label="@L["Distribution"]" Disabled="busy">
+                @foreach (var d in images.Select(i => i.Distribution).Distinct())
+                {
+                    <MudSelectItem T="string" Value="@d">@d</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="string" @bind-Value="release" Label="@L["Version"]" Disabled="busy">
+                @foreach (var i in images.Where(i => i.Distribution == distribution))
+                {
+                    <MudSelectItem T="string" Value="@i.Release">@i.Release</MudSelectItem>
+                }
+            </MudSelect>
+        </MudStack>
+        <MudText Typo="Typo.caption" Class="d-block">@L["The image is downloaded from images.linuxcontainers.org: the NAS needs Internet access."]</MudText>
+        <MudSelect T="string" @bind-Value="bridge" Label="@L["Network"]" Class="mt-2" Disabled="busy">
+            @if (Nat)
+            {
+                <MudSelectItem T="string" Value="@("")">@L["Private network (NAT)"]</MudSelectItem>
+            }
+            @foreach (var b in Bridges)
+            {
+                <MudSelectItem T="string" Value="@b">@L["Bridge {0} (local network)", b]</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="string" @bind-Value="storage" Label="@L["Storage location"]" Class="mt-2" Disabled="busy">
+            <MudSelectItem T="string" Value="@("")">@L["System disk (default folder)"]</MudSelectItem>
+            @foreach (var p in pools)
+            {
+                <MudSelectItem T="string" Value="@("pool:" + p.Name)">@L["ZFS pool {0} ({1} free)", p.Name, Fmt.Size(p.FreeBytes, L.Lang)]</MudSelectItem>
+            }
+            @foreach (var t in targets)
+            {
+                <MudSelectItem T="string" Value="@("disk:" + t.Dir)">@L["{0} ({1} free)", t.Dir, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
+            }
+        </MudSelect>
+        <MudCheckBox T="bool" @bind-Value="privileged" Label="@L["Privileged container"]" Disabled="busy" Class="mt-2" />
+        @if (privileged)
+        {
+            <MudAlert Severity="Severity.Warning">@L["In a privileged container, root has almost the same rights as root on the NAS. Use it only for software you trust, when it does not work in an unprivileged container."]</MudAlert>
+        }
+        @if (busy)
+        {
+            <MudProgressLinear Indeterminate="true" Class="mt-3" />
+            <MudText Typo="Typo.caption" Class="d-block">@L["Downloading and installing the image: this can take a few minutes."]</MudText>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || name.Trim().Length == 0 || release.Length == 0 || (!Nat && bridge.Length == 0))">@(busy ? L["In progress…"] : L["Create"])</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public IReadOnlyList<string> Bridges { get; set; } = [];
+    [Parameter] public bool Nat { get; set; }
+
+    string name = "", distribution = "", release = "", bridge = "", storage = "";
+    bool privileged, busy;
+    IReadOnlyList<LxcImage> images = [];
+    IReadOnlyList<PoolInfo> pools = [];
+    IReadOnlyList<BackupTarget> targets = [];
+    string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Nat && Bridges.Count > 0) bridge = Bridges[0];
+        try
+        {
+            images = await Agent.GetLxcImagesAsync();
+            DistributionChanged(images.Any(i => i.Distribution == "debian") ? "debian" : images.FirstOrDefault()?.Distribution ?? "");
+        }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
+        // ZFS and mounted disks are optional: without them only the system disk is offered.
+        try { pools = await Agent.GetPoolsAsync(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
+        try { targets = (await Agent.GetBackupTargetsAsync()).Where(t => !t.Remote && (t.FileSystem is null || LxcRules.FileSystems.Contains(t.FileSystem))).ToList(); }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { }
+    }
+
+    // Release names do not tell which one is the newest: Debian and Ubuntu propose the one UrsaNAS runs on, the others the last of the list.
+    void DistributionChanged(string value)
+    {
+        distribution = value;
+        var releases = images.Where(i => i.Distribution == value).Select(i => i.Release).ToList();
+        var preferred = value switch { "debian" => "trixie", "ubuntu" => "resolute", _ => null };
+        release = preferred is not null && releases.Contains(preferred) ? preferred : releases.LastOrDefault() ?? "";
+    }
+
+    async Task Save()
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            await Ops.CreateAsync(new CreateLxcRequest(name.Trim(), distribution, release, privileged, bridge.Length == 0 ? null : bridge,
+                storage.StartsWith("disk:", StringComparison.Ordinal) ? storage[5..] : null,
+                storage.StartsWith("pool:", StringComparison.Ordinal) ? storage[5..] : null));
+            Dialog.Close(DialogResult.Ok(true));
+            return;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { error = L["Agent unreachable."]; }
+        busy = false;
+    }
+}

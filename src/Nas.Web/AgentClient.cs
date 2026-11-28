@@ -345,6 +345,24 @@ public class AgentClient(HttpClient http)
         await EnsureOkAsync(await http.DeleteAsync($"zfs/snapshots?name={Uri.EscapeDataString(fullName)}", ct), ct);
 
     // ---- Machines virtuelles
+    // ---- LXC containers
+    public async Task<LxcStatus> GetLxcStatusAsync(CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync("lxc/status", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<LxcStatus>(ct) ?? new(LxcHostState.NotInstalled, null, [], false);
+    }
+
+    public Task<IReadOnlyList<LxcContainer>> GetLxcContainersAsync(CancellationToken ct = default) => GetListAsync<LxcContainer>("lxc/containers", ct);
+
+    public Task<IReadOnlyList<LxcImage>> GetLxcImagesAsync(CancellationToken ct = default) => GetListAsync<LxcImage>("lxc/images", ct);
+
+    public async Task CreateLxcAsync(CreateLxcRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("lxc/containers", req, ct), ct);
+
+    public async Task LxcActionAsync(string name, string action, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsync($"lxc/containers/{Uri.EscapeDataString(name)}/{action}", null, ct), ct);
+
     public async Task<VmStatus> GetVmStatusAsync(CancellationToken ct = default)
     {
         using var r = await http.GetAsync("vm/status", ct);

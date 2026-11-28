@@ -51,6 +51,7 @@ public sealed class DesktopState
         new("folders", "File Manager", "Sharing", Icons.Material.Filled.Folder, "/folders", typeof(Components.Pages.Folders), 1300, 780),
 
         new("vms", "Virtual machines", "Virtualization", Icons.Material.Filled.Computer, "/vms", typeof(Components.Pages.VmsWindow), 1180, 720, Flush: true),
+        new("lxc", "LXC containers", "Virtualization", Icons.Material.Filled.Inventory2, "/lxc", typeof(Components.Pages.LxcWindow), 1180, 720, Flush: true),
         new("docker", "Docker", "Virtualization", Icons.Material.Filled.ViewInAr, "/docker", typeof(Components.Pages.DockerWindow), 1180, 720, NeedsDocker: true, Flush: true),
 
         new("users", "Users", "Accounts", Icons.Material.Filled.People, "/users", typeof(Components.Pages.Users), 1000, 620),

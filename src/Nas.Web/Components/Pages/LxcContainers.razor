@@ -1,0 +1,144 @@
+@page "/lxc"
+@inherits AutoRefreshBase
+@inject AgentClient Agent
+@inject LxcOperations Ops
+@inject IDialogService Dialogs
+@inject ISnackbar Snack
+@inject IJSRuntime JS
+
+@if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["LXC containers"]</MudText> }
+
+@if (error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">@error</MudAlert>
+}
+else if (status is { State: LxcHostState.Unsupported })
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@L["Containers are not supported on this processor architecture."]</MudAlert>
+}
+else if (status is { State: LxcHostState.NotInstalled })
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@L["LXC is not installed on this NAS. Run the UrsaNAS installer again on the NAS: it installs and sets up LXC."]</MudAlert>
+    <MudText>@L["This page checks again every few seconds."]</MudText>
+}
+else if (status is not null)
+{
+    @if (!status.Nat)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-4">@L["The private LXC network (lxcbr0) is not running: only host bridges can be used. Restart it on the NAS with:"] <code>sudo systemctl restart lxc-net</code></MudAlert>
+    }
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="Create" Class="mb-4">@L["Create a container"]</MudButton>
+
+    <MudTable Items="containers" Class="desk-grow" Hover="true" Dense="true" Loading="@(!loaded)">
+        <HeaderContent>
+            <MudTh>@L["Name"]</MudTh><MudTh>@L["Status"]</MudTh><MudTh>@L["Isolation"]</MudTh><MudTh>@L["Network"]</MudTh><MudTh>@L["Addresses"]</MudTh><MudTh>@L["Storage location"]</MudTh><MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd><b>@context.Name</b></MudTd>
+            <MudTd><MudChip T="string" Size="Size.Small" Color="@StateColor(context.State)">@context.State</MudChip></MudTd>
+            <MudTd>
+                @if (context.Privileged)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Warning">@L["Privileged"]</MudChip>
+                }
+                else
+                {
+                    @L["Unprivileged"]
+                }
+            </MudTd>
+            <MudTd>@(context.Bridge is null ? "—" : context.Bridge.Length == 0 ? L["Private network (NAT)"] : L["Bridge {0} (local network)", context.Bridge])</MudTd>
+            <MudTd>@foreach (var a in context.Addresses) { <div>@a</div> }</MudTd>
+            <MudTd Style="word-break:break-all">@(context.Dataset is not null ? L["ZFS dataset {0}", context.Dataset] : context.RootFs)</MudTd>
+            <MudTd Style="text-align:right; white-space:nowrap">
+                @if (context.State == "stopped")
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick='() => Act(context, "start", L["Container started."])'>@L["Start"]</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+                }
+                else
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Terminal" Disabled="@(context.State != "running")" Href="@(Nav is null ? "/lxc/terminal/" + Uri.EscapeDataString(context.Name) : null)" OnClick="@(() => Nav?.ShowTerminal(context.Name))">@L["Terminal"]</MudButton>
+                    <MudTooltip Text="@L["Open the terminal in a new window"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.OpenInNew" Disabled="@(context.State != "running")" OnClick="() => OpenWindow(context.Name)" /></MudTooltip>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick='() => Act(context, "shutdown", L["Container stopped."])'>@L["Shut down"]</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Disabled="busy" OnClick="() => PowerOff(context)">@L["Power off"]</MudButton>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent><MudText Class="pa-4">@L["No containers."]</MudText></NoRecordsContent>
+    </MudTable>
+}
+else
+{
+    <MudProgressCircular Indeterminate="true" />
+}
+
+@code {
+    /// <summary>Navigation inside the containers window; absent when the page is opened on its own.</summary>
+    [CascadingParameter] LxcNav? Nav { get; set; }
+
+    /// <summary>True in a window of the desktop: the title is then the window's.</summary>
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+
+    async Task OpenWindow(string name) =>
+        await JS.InvokeVoidAsync("open", "/lxc/window/" + Uri.EscapeDataString(name), "lxcterminal-" + name, "popup,width=960,height=620");
+
+    LxcStatus? status;
+    IReadOnlyList<LxcContainer> containers = [];
+    string? error;
+    bool loaded, busy;
+
+    protected override TimeSpan Interval => TimeSpan.FromSeconds(5);
+
+    protected override async Task LoadAsync()
+    {
+        try
+        {
+            status = await Agent.GetLxcStatusAsync();
+            containers = status.State == LxcHostState.Ready ? (await Agent.GetLxcContainersAsync()).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList() : [];
+            error = null;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+        loaded = true;
+    }
+
+    static Color StateColor(string s) => s switch { "running" => Color.Success, "stopped" => Color.Default, _ => Color.Warning };
+
+    async Task Act(LxcContainer c, string action, string success)
+    {
+        busy = true;
+        try { await Ops.ActionAsync(c.Name, action); Snack.Add(success, Severity.Success); }
+        catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); }
+        catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); }
+        busy = false;
+        await LoadAsync();
+    }
+
+    async Task PowerOff(LxcContainer c)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Power off {0}?", c.Name],
+            L["The container is cut off immediately: unsaved data in the container is lost. Prefer “Shut down” when possible."],
+            yesText: L["Power off"], cancelText: L["Cancel"]);
+        if (ok == true) await Act(c, "stop", L["Container powered off."]);
+    }
+
+    async Task Delete(LxcContainer c)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Delete {0}?", c.Name],
+            L["The container and all the files it holds are deleted for good."],
+            yesText: L["Delete"], cancelText: L["Cancel"]);
+        if (ok == true) await Act(c, "remove", L["{0} deleted.", c.Name]);
+    }
+
+    async Task Create()
+    {
+        var parameters = new DialogParameters<LxcCreateDialog> { { x => x.Bridges, status?.Bridges ?? [] }, { x => x.Nat, status?.Nat == true } };
+        var dialog = await Dialogs.ShowAsync<LxcCreateDialog>(L["Create a container"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(L["Container created."], Severity.Success);
+            await LoadAsync();
+        }
+    }
+}

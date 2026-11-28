@@ -35,12 +35,14 @@ public class NetworkService(ICommandRunner runner, IConfiguration cfg)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    // lxcbr0 is the private network of LXC containers (their veth cards are already hidden).
     // Les interfaces gérées par Docker et libvirt (ponts, paires veth, cartes des machines) ne sont pas des cartes du NAS.
     static bool Hidden(string name, string? kind)
         => name is "lo" or "ovs-system" || kind is "veth" or "tun" or "tap"
            || name.StartsWith("docker", StringComparison.Ordinal) || name.StartsWith("br-", StringComparison.Ordinal)
            || name.StartsWith("virbr", StringComparison.Ordinal) || name.StartsWith("vnet", StringComparison.Ordinal)
-           || name.StartsWith("veth", StringComparison.Ordinal) || name.StartsWith("tap", StringComparison.Ordinal);
+           || name.StartsWith("veth", StringComparison.Ordinal) || name.StartsWith("tap", StringComparison.Ordinal)
+           || name == LxcRules.NatBridge;
 
     /// <summary>Assemble les interfaces à partir des sorties de <c>ip</c> et des fichiers de <c>/sys</c> (fonction pure, testée).</summary>
     public static IReadOnlyList<NetIface> Parse(string addrJson, string route4Json, string route6Json, IReadOnlyList<string> dns, Func<string, string, string?> sys)

@@ -17,6 +17,7 @@ The menu is organised in groups. The Docker group only appears when Docker is in
 | **Network** | Network | Overview of the network interfaces (status, live throughput curve, speed, MTU, IPv4/IPv6, gateway, DNS, MAC) and editing of their IPv4/IPv6 addressing |
 | **Docker** | Containers, Images, Stacks, Volumes and networks | Run and monitor containers, manage images, Compose stacks, volumes and networks |
 | **Virtual machines** | Virtual machines | Create, run and control KVM machines, with a browser console |
+| **LXC containers** | LXC containers | Create, run and delete LXC system containers, with a terminal in the browser |
 | **Accounts** | Users, Groups, Admins | NAS accounts, groups, web interface administrators |
 | **Monitoring** | Dashboard, Alerts, Audit log | Health overview, alerts (with email), log of actions |
 | **Top bar** | Terminal icon | A root shell on the NAS in its own browser window |
@@ -117,6 +118,18 @@ sudo apt install qemu-system-x86 libvirt-daemon-system libvirt-clients virtinst 
 - **Network**: choose a host bridge (for example `br0`) to put a machine on the local network, or the private libvirt network (NAT). The Open vSwitch bridges (when Open vSwitch is enabled in the Network settings) are listed too, and the machine is plugged into them with an `openvswitch` virtual port. UrsaNAS does not create bridges; create the bridge yourself (for example with NetworkManager or `/etc/network/interfaces`), because a mistake there cuts off remote access.
 - If `/dev/kvm` is missing, the page warns: machines would be emulated and extremely slow. Enable virtualization in the BIOS, or nested virtualization when the NAS is itself a virtual machine (`Set-VMProcessor -VMName <name> -ExposeVirtualizationExtensions $true` on Hyper-V).
 
+### LXC containers
+
+A system container behaves like a small Linux machine that shares the NAS's kernel: it is lighter than a virtual machine and, unlike a Docker container, you install and maintain software inside it as on any Linux. UrsaNAS uses classic **LXC** (installed by the installer, x86-64 only).
+
+- **Create** a container from an image of the public catalog (images.linuxcontainers.org, so the NAS needs Internet access): name, distribution, version, network, storage location and isolation.
+- **Isolation**: containers are *unprivileged* by default (their root is an ordinary user of the NAS, from the ID range starting at 1000000, which all unprivileged containers share and which UrsaNAS reserves for root in `/etc/subuid` and `/etc/subgid`). A *privileged* container can be chosen, with a warning.
+- **Network**: the private LXC network (`lxcbr0`, NAT) or a host bridge, including Open vSwitch bridges. UrsaNAS lets the traffic of `lxcbr0` through the firewall's `FORWARD` chain (`DOCKER-USER` when Docker is installed) and adds the rules again after a restart.
+- **Storage location**: the system disk (`/var/lib/lxc`), a mounted disk formatted in ext4, XFS or Btrfs (folder `ursanas-lxc/<name>`), or a ZFS pool (one dataset per container, `<pool>/ursanas-lxc/<name>`). The configuration of every container stays in `/var/lib/lxc`.
+- **Start, shut down** (a container that does not stop in time keeps running), **power off** and **delete** (only when stopped). Containers are started through the `lxc@<name>` systemd service, so they keep running when UrsaNAS restarts.
+- **Terminal**: a root shell inside a running container, in the same window or in a window of its own. Opening and closing a session are written to the audit log.
+- Containers created outside UrsaNAS in `/var/lib/lxc` are listed too.
+
 ### Terminal
 
 The **Terminal** icon in the top bar (shown to signed-in administrators) opens a window with a shell on the NAS (xterm.js, bundled in `wwwroot/lib/xterm`, so it works offline). It is a **root** shell: the agent starts `bash -l` on a pseudo-terminal and the web interface relays it over an authenticated WebSocket (administrators only, same-origin check). Opening and closing a session are written to the audit log; what is typed is not recorded. Closing the window ends the shell.
@@ -187,7 +200,7 @@ $env:ASPNETCORE_URLS = 'http://localhost:5199'; $env:Agent__Url = 'http://localh
 dotnet run --project src/Nas.Web --no-launch-profile
 ```
 
-In fake mode, three virtual machines are simulated in memory (`debian-12` running, `windows-11` and `alpine-test` shut off, with disks, network cards and snapshots): starting, stopping, editing the hardware, snapshots and creating a machine all work, and everything is forgotten when the agent stops. To also offer bridges in the machine forms, point `Vm__NetDir` to a folder containing `br0/bridge`. Other system commands answer "OK" and do nothing. For the list of backup disks to be non-empty, set `Backup__MountInfo` to a file in the `/proc/self/mountinfo` format declaring your fake disk. `Backup__RequireMountPoint=false` alone is enough to test a copy, but it does not make the disk appear in the list.
+In fake mode, three virtual machines are simulated in memory (`debian-12` running, `windows-11` and `alpine-test` shut off, with disks, network cards and snapshots): starting, stopping, editing the hardware, snapshots and creating a machine all work, and everything is forgotten when the agent stops. To also offer bridges in the machine forms, point `Vm__NetDir` to a folder containing `br0/bridge`. Two LXC containers are simulated too (`web` running, `test-alpine` stopped); their terminal needs Linux. Other system commands answer "OK" and do nothing. For the list of backup disks to be non-empty, set `Backup__MountInfo` to a file in the `/proc/self/mountinfo` format declaring your fake disk. `Backup__RequireMountPoint=false` alone is enough to test a copy, but it does not make the disk appear in the list.
 
 In Visual Studio, the `fake` launch profile of both projects does the same (agent on port 5002 with `URSANAS_FAKE=1`, web interface on port 5018 talking to it). Create `C:\temp\mnt`, set `Nas.Agent` and `Nas.Web` as multiple startup projects ("Configure Startup Projects…"), select the `fake` profile for both, then press F5.
 
@@ -208,3 +221,4 @@ Texts are written in English in the code, for example `L["Save"]`. Each text nee
 | `Docker:StacksDir` | `/var/lib/ursanas/stacks` | Where Compose stacks are stored (agent) |
 | `Docker:IntervalSeconds` | `10` | How often the web interface checks whether Docker is available |
 | `Docker:Binary` | `docker` | Docker command to run (`docker-missing` simulates a machine without Docker in fake mode) |
+| `Lxc:Path` | `/var/lib/lxc` | Folder holding the configuration of the LXC containers (agent) |

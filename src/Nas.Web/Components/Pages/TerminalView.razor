@@ -5,7 +5,7 @@
 @* Terminal sur la machine : un shell root. Réservé aux administrateurs ; l'ouverture est inscrite au journal.
    Le composant remplit son conteneur : fenêtre flottante du bureau ou page /terminal/window. *@
 <div style="position:relative; display:flex; flex-direction:column; height:100%; min-height:0; background:#000">
-    <div style="padding:4px 12px; font-size:12px; background:#7a1f1f; color:#fff">@L["Root shell on the NAS: everything you type runs with full rights. This session is recorded in the audit log."]</div>
+    <div style="padding:4px 12px; font-size:12px; background:#7a1f1f; color:#fff">@(Container is null ? L["Root shell on the NAS: everything you type runs with full rights. This session is recorded in the audit log."] : L["Root shell in the container {0}. This session is recorded in the audit log.", Container])</div>
     <div @ref="screen" style="flex:1; min-height:0; padding:6px"></div>
     @if (state == "failed")
     {
@@ -20,6 +20,10 @@
 </div>
 
 @code {
+    /// <summary>Name of the LXC container the shell runs in; null for a shell on the NAS itself.</summary>
+    [Parameter] public string? Container { get; set; }
+
+    readonly string session = Guid.NewGuid().ToString("N"); // several terminals can be open in the same page
     ElementReference screen;
     IJSObjectReference? module;
     string state = "connecting";
@@ -38,8 +42,9 @@
         {
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./terminal.js");
             var uri = new Uri(Nav.BaseUri);
-            var url = (uri.Scheme == "https" ? "wss://" : "ws://") + uri.Authority + "/terminal-ws";
-            state = await module.InvokeAsync<string>("connect", screen, url);
+            var url = (uri.Scheme == "https" ? "wss://" : "ws://") + uri.Authority
+                + (Container is null ? "/terminal-ws" : "/lxc-terminal-ws/" + Uri.EscapeDataString(Container));
+            state = await module.InvokeAsync<string>("connect", session, screen, url);
         }
         catch (JSException) { state = "failed"; }
         catch (JSDisconnectedException) { return; }
@@ -49,7 +54,7 @@
     public async ValueTask DisposeAsync()
     {
         if (module is null) return;
-        try { await module.InvokeVoidAsync("disconnect"); await module.DisposeAsync(); }
+        try { await module.InvokeVoidAsync("disconnect", session); await module.DisposeAsync(); }
         catch (Exception e) when (e is JSDisconnectedException or JSException or OperationCanceledException) { }
     }
 }

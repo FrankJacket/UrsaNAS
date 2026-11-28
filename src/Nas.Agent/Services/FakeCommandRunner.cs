@@ -15,6 +15,8 @@ public sealed class FakeCommandRunner : ICommandRunner
     readonly Dictionary<string, List<string>> _groups = new() { ["nasusers"] = [], ["nasg-staff"] = ["alice", "bob"] };
     readonly string _shares = Path.Combine(Path.GetTempPath(), "ursanas-fake-shares");
     readonly FakeVirt _virt = new(); // machines virtuelles simulées (libvirt)
+    FakeLxc? _lxc; // fake LXC containers, made on first use (it writes files in a temporary folder)
+    FakeLxc Lxc => _lxc ??= new(LxcService.FakeRoot);
 
     static CommandResult Ok(string output = "") => new(0, output, "");
     static CommandResult Fail(string err = "") => new(1, "", err);
@@ -85,8 +87,16 @@ public sealed class FakeCommandRunner : ICommandRunner
                 throw new System.ComponentModel.Win32Exception(2);
             case "docker":
                 return FakeDocker(a);
+            case "systemctl" when a[^1].StartsWith("lxc@", StringComparison.Ordinal):
+                return Lxc.Systemctl(a);
             case "systemctl":
                 return FakeSystemctl(a);
+            case "lxc-ls" or "lxc-info" or "lxc-stop" or "lxc-wait" or "lxc-destroy" or "lxc-create":
+                return Lxc.Run(cmd, a);
+            case "sh" when a.Count > 3 && a[3] == "lxc-create":
+                return Lxc.Run("lxc-create", a.Skip(4).ToList());
+            case "zfs" when a is ["get", .., "mountpoint", var ds] && ds.Contains("/" + LxcService.Folder + "/", StringComparison.Ordinal):
+                return Ok(Path.Combine(Path.GetTempPath(), "ursanas-fake-pools", ds).Replace((char)92, (char)47) + "\n");
             default:
                 return Ok(); // chgrp, chmod, smbpasswd, smbcontrol, smbcacls, testparm…
         }

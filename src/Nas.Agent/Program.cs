@@ -68,6 +68,12 @@ public partial class Program
             builder.Services.AddSingleton<IRegistryClient>(_ => new RegistryClient());
         builder.Services.AddSingleton<DockerUpdateService>();
         builder.Services.AddSingleton<VmService>();
+        if (builder.Configuration["URSANAS_FAKE"] == "1")
+            builder.Services.AddSingleton<ILxcImageSource, FakeLxcImageSource>();
+        else
+            builder.Services.AddSingleton<ILxcImageSource, LxcImageCatalog>();
+        builder.Services.AddSingleton<LxcService>();
+        builder.Services.AddHostedService<LxcFirewall>();
         builder.Services.AddSingleton<NetworkService>();
         builder.Services.AddSingleton<NetworkChangeService>();
         builder.Services.AddSingleton<OvsService>();
@@ -307,6 +313,16 @@ public partial class Program
             Read(async () => Results.Ok(new VmPort(await v.VncPortAsync(name, ct)))));
         app.MapPost("/vm/machines/{name}/{action}", (string name, string action, VmService v, CancellationToken ct) =>
             Read(async () => { await v.ActionAsync(name, action, ct); return Results.NoContent(); }));
+        // LXC containers: LxcService has its own lock for creations and deletions (a creation downloads an image).
+        app.MapGet("/lxc/status", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.StatusAsync(ct))));
+        app.MapGet("/lxc/containers", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ListAsync(ct))));
+        app.MapPost("/lxc/containers", (CreateLxcRequest r, LxcService l) =>
+            Read(async () => { await l.CreateAsync(r); return Results.NoContent(); }));
+        app.MapGet("/lxc/images", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ImagesAsync(ct))));
+        app.MapPost("/lxc/containers/{name}/{action}", (string name, string action, LxcService l, CancellationToken ct) =>
+            Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
+        app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>
+            TerminalEndpoint.HandleContainerAsync(name, ctx, cfg));
         // Chemin réel d'un partage, pour proposer un dossier du NAS comme volume.
         app.MapGet("/shares/{name}/path", (string name, AclService a, CancellationToken ct) =>
             Read(async () => Results.Ok(new ShareRoot(name, await a.SharePathAsync(name, ct)))));

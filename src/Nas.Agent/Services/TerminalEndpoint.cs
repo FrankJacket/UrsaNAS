@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using Nas.Contracts;
 
 namespace Nas.Agent.Services;
 
@@ -10,7 +11,24 @@ namespace Nas.Agent.Services;
 /// </summary>
 public static class TerminalEndpoint
 {
-    public static async Task<IResult> HandleAsync(HttpContext ctx, IConfiguration cfg)
+    public static Task<IResult> HandleAsync(HttpContext ctx, IConfiguration cfg) =>
+        RunAsync(ctx, cfg, File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh", ["-l"], Directory.Exists("/root") ? "/root" : "/",
+            new Dictionary<string, string> { ["HOME"] = "/root", ["USER"] = "root", ["LOGNAME"] = "root", ["SHELL"] = "/bin/bash" });
+
+    /// <summary>A root shell inside a running LXC container (lxc-attach), with an environment of its own.</summary>
+    public static Task<IResult> HandleContainerAsync(string name, HttpContext ctx, IConfiguration cfg) =>
+        LxcRules.IsName(name)
+            ? RunAsync(ctx, cfg, "lxc-attach", ContainerShellArgs(name), "/", new Dictionary<string, string>())
+            : Task.FromResult(Results.BadRequest());
+
+    public static string[] ContainerShellArgs(string name) =>
+    [
+        "-n", name, "--clear-env", "-v", "TERM=xterm-256color", "-v", "HOME=/root",
+        "-v", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "--", "/bin/sh", "-c", "cd /root 2>/dev/null; command -v bash >/dev/null && exec bash -l; exec sh -l",
+    ];
+
+    static async Task<IResult> RunAsync(HttpContext ctx, IConfiguration cfg, string program, string[] args, string workDir, Dictionary<string, string> env)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
         if (!OperatingSystem.IsLinux() || cfg["URSANAS_FAKE"] == "1")
@@ -18,9 +36,7 @@ public static class TerminalEndpoint
 
         int.TryParse(ctx.Request.Query["cols"], out var cols);
         int.TryParse(ctx.Request.Query["rows"], out var rows);
-        using var session = PtySession.Start(File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh", ["-l"], cols > 0 ? cols : 80, rows > 0 ? rows : 24,
-            Directory.Exists("/root") ? "/root" : "/",
-            new Dictionary<string, string> { ["HOME"] = "/root", ["USER"] = "root", ["LOGNAME"] = "root", ["SHELL"] = "/bin/bash" });
+        using var session = PtySession.Start(program, args, cols > 0 ? cols : 80, rows > 0 ? rows : 24, workDir, env);
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
 

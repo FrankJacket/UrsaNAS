@@ -1,0 +1,385 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Nas.Agent.Services;
+using Nas.Contracts;
+
+namespace Nas.Agent.Tests;
+
+public class LxcRulesTests
+{
+    [Theory]
+    [InlineData("web", true)]
+    [InlineData("Web-2", true)]
+    [InlineData("a", true)]
+    [InlineData("-web", false)]
+    [InlineData("web-", false)]
+    [InlineData("my_web", false)]
+    [InlineData("my web", false)]
+    [InlineData("../web", false)]
+    [InlineData("a2345678901234567890123456789012345678901", false)]
+    [InlineData("", false)]
+    public void The_name_of_a_new_container_is_checked(string name, bool valid) =>
+        Assert.Equal(valid, LxcRules.ValidateCreate(new(name, "debian", "trixie")) is null);
+
+    [Fact]
+    public void A_creation_needs_a_valid_image_and_one_location_at_most()
+    {
+        Assert.NotNull(LxcRules.ValidateCreate(new("web", "-d", "trixie")));
+        Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "")));
+        Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "trixie", StorageDir: "/mnt/a", Pool: "tank")));
+        Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank/x")));
+        Assert.Null(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank", Bridge: "br0")));
+    }
+
+    [Fact]
+    public void Containers_made_elsewhere_may_have_other_names_but_never_look_like_an_option_or_a_path()
+    {
+        Assert.True(LxcRules.IsName("old_ct.1"));
+        Assert.False(LxcRules.IsName("-k"));
+        Assert.False(LxcRules.IsName(".."));
+        Assert.False(LxcRules.IsName("a/b"));
+    }
+
+    [Fact]
+    public void The_configuration_of_a_container_is_read()
+    {
+        var c = LxcParser.Config(["# comment = x", "lxc.idmap = u 0 1000000 65536", "lxc.net.0.link = lxcbr0",
+            "lxc.rootfs.path = dir:/tank/ursanas-lxc/web/rootfs", "# ursanas.dataset = tank/ursanas-lxc/web"]);
+        Assert.Equal(new LxcConfig(false, "lxcbr0", "/tank/ursanas-lxc/web/rootfs", "tank/ursanas-lxc/web"), c);
+        Assert.Equal(new LxcConfig(true, null, "/var/lib/lxc/x/rootfs", null), LxcParser.Config(["lxc.rootfs.path = /var/lib/lxc/x/rootfs"]));
+    }
+
+    [Fact]
+    public void Link_local_addresses_are_left_out() =>
+        Assert.Equal(["10.0.3.5", "fd00::5"], LxcParser.Addresses("10.0.3.5\nfe80::1\nfd00::5\n169.254.3.4\n"));
+
+    [Fact]
+    public void The_catalog_keeps_the_default_images_of_the_architecture()
+    {
+        var images = LxcImageCatalog.Parse(
+            "ubuntu;noble;amd64;default;d;p\ndebian;trixie;amd64;default;d;p\ndebian;trixie;amd64;cloud;d;p\n"
+            + "debian;bookworm;arm64;default;d;p\ndebian;trixie;amd64;default;e;q\n-x;1;amd64;default;d;p\nbroken\n", "amd64");
+        Assert.Equal([new LxcImage("debian", "trixie"), new LxcImage("ubuntu", "noble")], images);
+    }
+
+    [Fact]
+    public void An_unprivileged_container_gets_the_shared_id_range_and_its_own_network_card()
+    {
+        string[] defaults = ["lxc.apparmor.profile = generated", "lxc.net.0.type = empty", "lxc.idmap = u 0 100000 65536"];
+        var lines = LxcService.BuildConfig(defaults, "br0", privileged: false, "00:16:3e:aa:bb:cc");
+        Assert.Equal(["lxc.apparmor.profile = generated", "lxc.net.0.type = veth", "lxc.net.0.link = br0", "lxc.net.0.flags = up",
+            "lxc.net.0.hwaddr = 00:16:3e:aa:bb:cc", "lxc.idmap = u 0 1000000 65536", "lxc.idmap = g 0 1000000 65536"], lines);
+        Assert.DoesNotContain(LxcService.BuildConfig(defaults, "br0", privileged: true, "00:16:3e:aa:bb:cc"), l => l.StartsWith("lxc.idmap"));
+    }
+
+    [Fact]
+    public void The_shell_of_a_container_starts_with_a_clean_environment()
+    {
+        var args = TerminalEndpoint.ContainerShellArgs("web");
+        Assert.Equal(["-n", "web", "--clear-env"], args.Take(3));
+        Assert.Contains("--", args);
+        Assert.Equal("/bin/sh", args[Array.IndexOf(args, "--") + 1]);
+    }
+}
+
+public class LxcServiceTests : IDisposable
+{
+    readonly string _dir = (Path.Combine(Path.GetTempPath(), "ursanas-lxc-test-" + Guid.NewGuid().ToString("N"))).Replace((char)92, '/');
+    readonly FakeRunner _run = new();
+    readonly LxcService _svc;
+    readonly IConfiguration _cfg;
+
+    readonly List<string> _containers = [];
+    string _state = "STOPPED";
+    string _createdConfig = "";
+    bool _createFails;
+
+    string LxcPath => _dir + "/lxc";
+    string SubUid => _dir + "/subuid";
+    string SubGid => _dir + "/subgid";
+
+    public LxcServiceTests()
+    {
+        Directory.CreateDirectory(_dir + "/net/br0/bridge");
+        Directory.CreateDirectory(_dir + "/net/lxcbr0/bridge");
+        Directory.CreateDirectory(_dir + "/mnt/disk1");
+        Directory.CreateDirectory(LxcPath);
+        _cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Platform:Architecture"] = "X64",
+            ["Lxc:Path"] = LxcPath,
+            ["Lxc:DefaultConf"] = _dir + "/default.conf",
+            ["Lxc:SubUid"] = SubUid,
+            ["Lxc:SubGid"] = SubGid,
+            ["Vm:NetDir"] = _dir + "/net",
+            ["Backup:Roots:0"] = _dir + "/mnt",
+            ["Backup:RequireMountPoint"] = "false",
+        }).Build();
+        _run.Handler = Handle;
+        var users = new UserService(_run);
+        var acl = new AclService(_run, users, new GroupService(_run, users), _cfg);
+        var backup = new BackupService(_run, acl, _cfg, NullLogger<BackupService>.Instance, new StubLifetime());
+        _svc = new LxcService(_run, new VmService(_run, acl, backup, _cfg), backup, new FakeLxcImageSource(), _cfg);
+    }
+
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
+
+    CommandResult Handle(FakeRunner.Call c)
+    {
+        switch (c.File)
+        {
+            case "lxc-ls": return new(0, c.Args[0] == "--version" ? "6.0.4\n" : string.Concat(_containers.Select(n => n + "\n")), "");
+            case "lxc-info": return new(0, c.Args.Contains("-sH") ? _state + "\n" : "10.0.3.5\n", "");
+            case "ovs-vsctl": return new(1, "", "");
+            case "sh" when c.Args.Contains("lxc-create"):
+                var args = c.Args.ToList();
+                _createdConfig = File.ReadAllText(args[args.IndexOf("-f") + 1]);
+                if (_createFails) return new(1, "", "download failed");
+                var name = args[args.IndexOf("-n") + 1];
+                Directory.CreateDirectory(LxcPath + "/" + name);
+                File.WriteAllText(LxcPath + "/" + name + "/config", _createdConfig);
+                _containers.Add(name);
+                return new(0, "", "");
+            case "zfs" when c.Args[0] == "list": return new(1, "", "dataset does not exist");
+            case "zfs" when c.Args[0] == "get": return new(0, _dir + "/pool/" + c.Args[^1] + "\n", "");
+            default: return new(0, "", "");
+        }
+    }
+
+    void Existing(string name, params string[] config)
+    {
+        _containers.Add(name);
+        Directory.CreateDirectory(LxcPath + "/" + name);
+        File.WriteAllLines(LxcPath + "/" + name + "/config", config);
+    }
+
+    /// <summary>The commands run, one line each, without the read-only ones.</summary>
+    IEnumerable<string> Commands(params string[] files) =>
+        _run.Calls.Where(c => files.Contains(c.File)).Select(c => c.File + " " + string.Join(' ', c.Args));
+
+    [Fact]
+    public async Task On_arm64_containers_are_unsupported_and_nothing_is_run()
+    {
+        _cfg["Platform:Architecture"] = "Arm64";
+        Assert.Equal(LxcHostState.Unsupported, (await _svc.StatusAsync()).State);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie")));
+        Assert.Empty(_run.Calls);
+    }
+
+    [Fact]
+    public async Task The_list_gives_the_network_and_the_addresses_of_running_containers()
+    {
+        Existing("web", "lxc.idmap = u 0 1000000 65536", "lxc.net.0.link = lxcbr0", "lxc.rootfs.path = dir:/x/rootfs");
+        _state = "RUNNING";
+        var c = Assert.Single(await _svc.ListAsync());
+        Assert.Equal(("web", "running", false, "", "/x/rootfs"), (c.Name, c.State, c.Privileged, c.Bridge, c.RootFs));
+        Assert.Equal(["10.0.3.5"], c.Addresses);
+    }
+
+    [Fact]
+    public async Task A_container_on_the_system_disk_uses_the_private_network_and_reserves_the_id_range()
+    {
+        await _svc.CreateAsync(new("web", "debian", "trixie"));
+
+        var create = Assert.Single(_run.Calls, c => c.File == "sh");
+        Assert.Equal(["-c", "umask 022 && exec \"$@\"", "sh", "lxc-create", "-n", "web", "-f"], create.Args.Take(7));
+        Assert.Equal(["-t", "download", "--", "-d", "debian", "-r", "trixie", "-a", "amd64"], create.Args.TakeLast(9));
+        Assert.DoesNotContain("-B", create.Args);
+        Assert.Contains("lxc.net.0.link = lxcbr0", _createdConfig);
+        Assert.Contains("lxc.idmap = u 0 1000000 65536", _createdConfig);
+        Assert.Equal("root:1000000:65536\n", File.ReadAllText(SubUid));
+        Assert.Equal("root:1000000:65536\n", File.ReadAllText(SubGid));
+    }
+
+    [Fact]
+    public async Task A_privileged_container_on_a_bridge_leaves_the_id_files_alone()
+    {
+        await _svc.CreateAsync(new("web", "debian", "trixie", Privileged: true, Bridge: "br0"));
+        Assert.Contains("lxc.net.0.link = br0", _createdConfig);
+        Assert.DoesNotContain("lxc.idmap", _createdConfig);
+        Assert.False(File.Exists(SubUid));
+    }
+
+    [Fact]
+    public async Task An_unknown_bridge_or_an_existing_name_is_refused_before_anything_is_created()
+    {
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie", Bridge: "br9")));
+        Existing("db");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("db", "debian", "trixie")));
+        Assert.DoesNotContain(_run.Calls, c => c.File is "sh" or "zfs" or "lxc-destroy");
+    }
+
+    [Fact]
+    public async Task A_container_in_a_pool_gets_its_own_dataset()
+    {
+        await _svc.CreateAsync(new("web", "debian", "trixie", Pool: "tank"));
+
+        var rootfs = _dir + "/pool/tank/ursanas-lxc/web/rootfs";
+        var shell = Commands("sh").ToList();
+        Assert.EndsWith("zfs create tank/ursanas-lxc", shell[0]);
+        Assert.EndsWith("zfs create -o acltype=posixacl -o xattr=sa tank/ursanas-lxc/web", shell[1]);
+        Assert.Contains("-B dir --dir=" + rootfs, shell[2]);
+        Assert.Contains("chown 1000000:1000000 " + rootfs, Commands("chown"));
+        Assert.True(Directory.Exists(rootfs));
+        Assert.Contains("# ursanas.dataset = tank/ursanas-lxc/web", File.ReadAllText(LxcPath + "/web/config"));
+    }
+
+    [Fact]
+    public async Task A_failed_creation_in_a_pool_removes_only_what_it_made()
+    {
+        _createFails = true;
+        var e = await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie", Pool: "tank")));
+        Assert.Contains("download failed", e.Message);
+        Assert.Equal(["lxc-destroy -n web", "zfs destroy tank/ursanas-lxc/web"],
+            Commands("lxc-destroy", "zfs").Where(c => c.Contains("destroy")));
+    }
+
+    [Fact]
+    public async Task A_container_on_a_disk_is_stored_in_our_folder_which_a_failure_removes()
+    {
+        var disk = _dir + "/mnt/disk1";
+        await _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: disk));
+        Assert.Contains("--dir=" + disk + "/ursanas-lxc/web/rootfs", Commands("sh").Single());
+
+        _createFails = true;
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("db", "debian", "trixie", StorageDir: disk)));
+        Assert.False(Directory.Exists(disk + "/ursanas-lxc/db"));
+        Assert.True(Directory.Exists(disk + "/ursanas-lxc/web"));
+    }
+
+    [Fact]
+    public async Task An_existing_folder_is_never_taken_over()
+    {
+        var folder = _dir + "/mnt/disk1/ursanas-lxc/web";
+        Directory.CreateDirectory(folder);
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: _dir + "/mnt/disk1")));
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public void The_id_range_is_reserved_once_and_never_over_another_account()
+    {
+        File.WriteAllText(SubUid, "admin:100000:65536");
+        _svc.ReserveIdRange();
+        _svc.ReserveIdRange();
+        Assert.Equal("admin:100000:65536\nroot:1000000:65536\n", File.ReadAllText(SubUid));
+
+        File.WriteAllText(SubGid, "other:1000100:10\n");
+        var e = Assert.Throws<OperationException>(() => _svc.ReserveIdRange());
+        Assert.Contains("other", e.Message);
+        Assert.Equal("other:1000100:10\n", File.ReadAllText(SubGid));
+    }
+
+    [Fact]
+    public async Task A_running_container_cannot_be_deleted()
+    {
+        Existing("web");
+        _state = "RUNNING";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "remove"));
+        Assert.DoesNotContain(_run.Calls, c => c.File is "lxc-destroy" or "zfs");
+    }
+
+    [Fact]
+    public async Task Deleting_a_container_destroys_its_own_dataset_without_recursion()
+    {
+        Existing("web", "lxc.rootfs.path = dir:/tank/ursanas-lxc/web/rootfs", "# ursanas.dataset = tank/ursanas-lxc/web");
+        await _svc.ActionAsync("web", "remove");
+        Assert.Equal(["lxc-destroy -n web", "zfs destroy tank/ursanas-lxc/web"], Commands("lxc-destroy", "zfs"));
+    }
+
+    [Theory]
+    [InlineData("tank")]
+    [InlineData("tank/ursanas-lxc")]
+    [InlineData("tank/ursanas-lxc/db")]
+    [InlineData("tank/data/web")]
+    public async Task Another_dataset_named_in_the_configuration_is_left_alone(string dataset)
+    {
+        Existing("web", "# ursanas.dataset = " + dataset);
+        await _svc.ActionAsync("web", "remove");
+        Assert.DoesNotContain(_run.Calls, c => c.File == "zfs");
+    }
+
+    [Fact]
+    public async Task Starting_goes_through_the_systemd_unit_and_reports_its_log_on_failure()
+    {
+        Existing("web");
+        var handler = _run.Handler!;
+        _run.Handler = c => c.File switch
+        {
+            "lxc-wait" => new(1, "", "timeout"),
+            "journalctl" => new(0, "lxc-start: web: failed to mount\n", ""),
+            _ => handler(c),
+        };
+        var e = await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        Assert.Contains("failed to mount", e.Message);
+        Assert.Contains("systemctl start lxc@web.service", Commands("systemctl"));
+    }
+
+    [Fact]
+    public async Task A_shutdown_never_kills_and_unknown_containers_or_actions_are_refused()
+    {
+        Existing("web");
+        await _svc.ActionAsync("web", "shutdown");
+        Assert.Contains("lxc-stop -n web -t 60 --nokill", Commands("lxc-stop"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("db", "stop"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "destroy"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("-k", "stop"));
+        Assert.Single(Commands("lxc-stop"));
+    }
+
+    [Fact]
+    public void The_private_lxc_network_is_not_offered_as_a_bridge()
+    {
+        var users = new UserService(_run);
+        var acl = new AclService(_run, users, new GroupService(_run, users), _cfg);
+        var vm = new VmService(_run, acl, new BackupService(_run, acl, _cfg, NullLogger<BackupService>.Instance, new StubLifetime()), _cfg);
+        Assert.Equal(["br0"], vm.LinuxBridges());
+    }
+
+    [Theory]
+    [InlineData(true, "DOCKER-USER")]
+    [InlineData(false, "FORWARD")]
+    public async Task The_firewall_adds_the_missing_rules_in_the_right_chain(bool docker, string chain)
+    {
+        _run.Handler = c => c.Args[1] switch
+        {
+            "-S" => new(docker ? 0 : 1, "", ""),
+            "-C" => new(c.Args.Contains("-i") ? 0 : 1, "", ""), // the incoming rule is already there
+            _ => new(0, "", ""),
+        };
+        await new LxcFirewall(_run, _cfg, NullLogger<LxcFirewall>.Instance).EnsureAsync();
+        Assert.Equal([$"iptables -w -I {chain} -o lxcbr0 -j ACCEPT"], Commands("iptables").Where(c => c.Contains(" -I ")));
+    }
+
+    [Fact]
+    public async Task The_firewall_is_left_alone_without_the_lxc_network()
+    {
+        Directory.Delete(_dir + "/net/lxcbr0", true);
+        await new LxcFirewall(_run, _cfg, NullLogger<LxcFirewall>.Instance).EnsureAsync();
+        Assert.Empty(_run.Calls);
+    }
+
+    [Fact]
+    public async Task The_fake_mode_creates_starts_and_deletes_containers()
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["URSANAS_FAKE"] = "1",
+            ["Platform:Architecture"] = "X64",
+        }).Build();
+        var run = new FakeCommandRunner();
+        var users = new UserService(run);
+        var acl = new AclService(run, users, new GroupService(run, users), cfg);
+        var backup = new BackupService(run, acl, cfg, NullLogger<BackupService>.Instance, new StubLifetime());
+        var svc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new FakeLxcImageSource(), cfg);
+
+        Assert.Equal(LxcHostState.Ready, (await svc.StatusAsync()).State);
+        Assert.Equal(["test-alpine", "web"], (await svc.ListAsync()).Select(c => c.Name));
+        await svc.CreateAsync(new("demo", "debian", "trixie"));
+        await svc.ActionAsync("demo", "start");
+        Assert.Equal("running", (await svc.ListAsync()).Single(c => c.Name == "demo").State);
+        await svc.ActionAsync("demo", "stop");
+        await svc.ActionAsync("demo", "remove");
+        Assert.DoesNotContain(await svc.ListAsync(), c => c.Name == "demo");
+    }
+}

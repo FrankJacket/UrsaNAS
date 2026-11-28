@@ -65,6 +65,7 @@ b.Services.AddSingleton<DockerAvailability>();
 b.Services.AddHostedService<DockerMonitor>();
 b.Services.AddScoped<DockerOperations>();
 b.Services.AddScoped<VmOperations>();
+b.Services.AddScoped<LxcOperations>();
 b.Services.AddScoped<DiskOperations>();
 b.Services.AddScoped<RemoteOperations>();
 b.Services.AddScoped<NetworkOperations>();
@@ -147,6 +148,7 @@ app.MapPost("/downloads/audit-csv", async (Repo repo, HttpContext ctx) =>
 });
 app.MapGet("/vm-console/{name}", (string name, HttpContext ctx, AgentClient agent) => VmConsoleProxy.HandleAsync(name, ctx, agent));
 app.MapGet("/terminal-ws", (HttpContext ctx, IConfiguration cfg, Repo repo) => TerminalProxy.HandleAsync(ctx, cfg, repo));
+app.MapGet("/lxc-terminal-ws/{name}", (string name, HttpContext ctx, IConfiguration cfg, Repo repo) => TerminalProxy.HandleAsync(ctx, cfg, repo, name));
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
 

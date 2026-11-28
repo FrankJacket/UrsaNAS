@@ -1,0 +1,12 @@
+@page "/lxc/window/{Name}"
+@layout ConsoleLayout
+
+@* The terminal of a container, alone in its own browser window. *@
+<PageTitle>@L["Terminal"] · @Name</PageTitle>
+<div style="position:fixed; inset:0">
+    <TerminalView @key="Name" Container="@Name" />
+</div>
+
+@code {
+    [Parameter] public string Name { get; set; } = "";
+}
