@@ -165,7 +165,7 @@ fi
 # The rclone shipped by Ubuntu (1.60) cannot renew the tokens of our connections: install the official release, checksum verified.
 RCLONE_VERSION=v1.76.0
 RCLONE_SHA=9db7ee9b725bce7cdd195b9183449a4c6fb93cad3e6578e70b87c0bc7f6062e9
-# The line above is for amd64 (deploy/iso/late.sh reads it); one checksum per processor, from the SHA256SUMS of the release.
+# The line above is for amd64; one checksum per processor, from the SHA256SUMS of the release.
 [ "$ARCH" != arm64 ] || RCLONE_SHA=c486d404ecbc4bb3d54052a0efaf9e652cf0d2c645e4523f7a2aefa112fe029c
 if [ "$(rclone version 2>/dev/null | head -1)" != "rclone $RCLONE_VERSION" ]; then
   say "Installing rclone $RCLONE_VERSION"
