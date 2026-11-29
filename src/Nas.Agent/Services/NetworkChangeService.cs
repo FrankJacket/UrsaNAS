@@ -162,6 +162,38 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
         catch (Exception e) when (e is JsonException or IOException) { log.LogError(e, "Pending network change could not be read"); }
     }
 
+    string BackupDir => cfg["Network:BackupDir"] ?? "/var/lib/ursanas/network-backup";
+
+    /// <summary>
+    /// Repairs, when the agent starts, the bridges made by earlier versions, whose port was still started on its own at boot (see
+    /// <see cref="IfupdownConfig.DropAuto"/>). Only for the bridges UrsaNAS made. A copy of each changed file is kept, and
+    /// the network is not restarted: this takes effect at the next boot.
+    /// </summary>
+    public async Task RepairBridgePortsAsync()
+    {
+        if (Simulated || NetBackend.Detect(cfg) != "ifupdown") return;
+        await lockObj.WaitAsync();
+        try
+        {
+            // A change waiting to be confirmed or rolled back has its own copies of these files.
+            if (pending is not null || File.Exists(StateFile)) return;
+            var texts = IfupdownFiles().Where(File.Exists).Select(f => (File: f, Text: File.ReadAllText(f))).ToList();
+            var ports = texts.SelectMany(t => IfupdownConfig.FindOvs(t.Text)).Select(o => o.Port).Where(NetRules.IsIfaceName).Distinct().ToList();
+            foreach (var (file, text) in texts)
+            {
+                var before = Lf(text);
+                var repaired = ports.Aggregate(before, IfupdownConfig.DropAuto);
+                if (repaired == before) continue;
+                Directory.CreateDirectory(BackupDir);
+                var copy = Path.Combine(BackupDir, $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Path.GetFileName(file)}");
+                File.Copy(file, copy);
+                File.WriteAllText(file, repaired);
+                log.LogWarning("{File}: the ports of the Open vSwitch bridges are no longer started on their own at boot; the previous file is in {Copy}", file, copy);
+            }
+        }
+        finally { lockObj.Release(); }
+    }
+
     void StartTimer(DateTime deadline)
     {
         timer?.Cancel();
@@ -402,7 +434,8 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
         if (NetRules.Validate(req) is { } invalid) throw new OperationException(invalid);
         if (backend == "ifupdown" && ((req.Ipv4.Mode == "auto" && req.Ipv4.DnsMode == "manual") || (req.Ipv6.Mode == "auto" && req.Ipv6.DnsMode == "manual")))
             throw new OperationException(Msg.F("Manual DNS servers need a manual address on this system."));
-        var changes = backend == "netplan" ? PlanNetplan(req, "ethernet", pre) : PlanIfupdown(req, pre, portOptions);
+        var changes = backend == "netplan" ? PlanNetplan(req, "ethernet", pre)
+            : PlanBondReturnIfupdown(req, port, portOptions, pre) ?? PlanIfupdown(req, pre, portOptions);
         var state = new PendingState(port, backend, DateTime.UtcNow.AddSeconds(ConfirmSeconds), Backups(changes), RestoreBridge: bridge);
         await CommitLockedAsync(state, changes,
             backend == "ifupdown" ? () => runner.RunAsync("ifdown", ["--force", bridge], ct: ct) : null,
@@ -426,10 +459,56 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
         return null;
     }
 
-    static string Rewritten(string text, string kind, string name, string block)
+    static string Rewritten(string text, string kind, string name, string block) => Appended(IfupdownConfig.RemoveBlock(text, kind, name), block);
+
+    static string Appended(string? rest, string block) => string.IsNullOrWhiteSpace(rest) ? block : rest.TrimEnd('\n') + "\n\n" + block;
+
+    static string ModeOf(string bondOptions) =>
+        Regex.Match(bondOptions, @"bond-mode ([A-Za-z0-9.+-]+)") is { Success: true } m ? m.Groups[1].Value : "active-backup";
+
+    /// <summary>The files ifupdown reads: the main one first, then those of interfaces.d.</summary>
+    List<string> IfupdownFiles()
     {
-        var rest = IfupdownConfig.RemoveBlock(text, kind, name);
-        return rest.Trim().Length == 0 ? block : rest.TrimEnd('\n') + "\n\n" + block;
+        var files = new List<string> { P("/etc/network/interfaces") };
+        var dir = P("/etc/network/interfaces.d");
+        if (Directory.Exists(dir)) files.AddRange(Directory.GetFiles(dir).Where(f => Regex.IsMatch(Path.GetFileName(f), "^[A-Za-z0-9_-]+$")).OrderBy(f => f, StringComparer.Ordinal));
+        return files;
+    }
+
+    /// <summary>Removes, from these files as the change will leave them, every definition of the interface and its start at boot.</summary>
+    void DropDefinitions(Dictionary<string, string?> changes, IEnumerable<string> files, string iface)
+    {
+        var main = P("/etc/network/interfaces");
+        foreach (var file in files)
+        {
+            var text = changes.TryGetValue(file, out var changed) ? changed : File.Exists(file) ? Lf(File.ReadAllText(file)) : null;
+            if (text is null) continue;
+            var rest = IfupdownConfig.DropAuto(IfupdownConfig.Strip(text, iface), iface);
+            if (rest != text) changes[file] = file != main && IfupdownConfig.OnlyComments(rest) ? null : rest;
+        }
+    }
+
+    /// <summary>
+    /// The bridge of an aggregation is removed: the addressing goes back into the block of the aggregation, with its members, its
+    /// mode and its start at boot. Null when the port is not an aggregation made by UrsaNAS.
+    /// </summary>
+    Dictionary<string, string?>? PlanBondReturnIfupdown(NetEditRequest req, string bond, string options, Dictionary<string, string?> pre)
+    {
+        var files = IfupdownFiles();
+        foreach (var file in files)
+        {
+            var text = pre.TryGetValue(file, out var changed) ? changed : File.Exists(file) ? Lf(File.ReadAllText(file)) : null;
+            if (text is null || IfupdownConfig.FindBlocks(text, "bond").FirstOrDefault(b => b.Name == bond) is not { Name: not null } found) continue;
+            var members = found.Extra.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (members.Count == 0 || members.Any(m => !NetRules.IsIfaceName(m))) throw new OperationException(Msg.F("This aggregation was not created by UrsaNAS."));
+            var changes = new Dictionary<string, string?>(pre) { [file] = IfupdownConfig.RemoveBlock(text, "bond", bond) };
+            DropDefinitions(changes, files, bond);
+            var mac = Regex.Match(options, @"hwaddress ether ([0-9A-Fa-f:]{17})") is { Success: true } m ? m.Groups[1].Value : null;
+            changes[file] = Appended(changes[file], IfupdownConfig.GenerateBond(req, members, ModeOf(options), mac));
+            AddResolv(changes, req);
+            return changes;
+        }
+        return null;
     }
 
     /// <summary>Change l'adressage d'un pont Open vSwitch créé par UrsaNAS : son fichier est réécrit avec le même port et la même adresse MAC.</summary>
@@ -491,8 +570,13 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
             if (FindIfupdownBlock("bond", bond) is not { } found) throw new OperationException(Msg.F("This aggregation was not created by UrsaNAS."));
             members = found.Extra.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
             if (members.Count == 0 || members.Any(x => !NetRules.IsIfaceName(x))) throw new OperationException(Msg.F("This aggregation was not created by UrsaNAS."));
-            var mode = Regex.Match(IfupdownConfig.BondOptions(found.Text, bond), @"bond-mode ([A-Za-z0-9.+-]+)") is { Success: true } mm ? mm.Groups[1].Value : "active-backup";
-            changes[found.File] = Rewritten(found.Text, "bond", bond, IfupdownConfig.GenerateBond(req, members, mode, iface.Mac));
+            // An earlier version could leave the addressing and the mode in a second file.
+            var files = IfupdownFiles();
+            var options = files.Where(File.Exists).Select(f => IfupdownConfig.BondOptions(File.ReadAllText(f), bond)).FirstOrDefault(o => o.Length > 0) ?? "";
+            changes[found.File] = Appended(
+                IfupdownConfig.DropAuto(IfupdownConfig.Strip(IfupdownConfig.RemoveBlock(found.Text, "bond", bond), bond), bond),
+                IfupdownConfig.GenerateBond(req, members, ModeOf(options), iface.Mac));
+            DropDefinitions(changes, files.Where(f => f != found.File), bond);
             AddResolv(changes, req);
         }
         var joined = string.Join(',', members);
@@ -552,7 +636,7 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
         {
             var text = File.ReadAllText(file);
             if (portOptions.Length == 0) portOptions = IfupdownConfig.BondOptions(text, port);
-            var stripped = IfupdownConfig.Strip(text, port);
+            var stripped = IfupdownConfig.DropAuto(IfupdownConfig.Strip(text, port), port);
             if (stripped != Lf(text)) changes[file] = stripped;
         }
         var block = IfupdownConfig.GenerateOvsBridge(bridgeReq, port, mac, portOptions);
@@ -674,6 +758,7 @@ public partial class NetworkChangeService(ICommandRunner runner, NetworkService 
             }
         }
         if (members.Count == 0 || members.Any(m => !NetRules.IsIfaceName(m))) throw new OperationException(Msg.F("This aggregation was not created by UrsaNAS."));
+        if (backend == "ifupdown") DropDefinitions(pre, IfupdownFiles(), bond);
 
         var port = members[0];   // la première carte retrouve l'adressage; les autres redeviennent libres, sans configuration
         var req = Addressing(iface, port);

@@ -390,6 +390,8 @@ public partial class Program
             {
                 try { await app.Services.GetRequiredService<NetworkChangeService>().RestoreOnStartupAsync(); }
                 catch (Exception e) { app.Logger.LogWarning(e, "Restoring a pending network change failed."); }
+                try { await app.Services.GetRequiredService<NetworkChangeService>().RepairBridgePortsAsync(); }
+                catch (Exception e) { app.Logger.LogWarning(e, "Repairing the ports of the network bridges failed."); }
             });
             _ = Task.Run(async () =>
             {

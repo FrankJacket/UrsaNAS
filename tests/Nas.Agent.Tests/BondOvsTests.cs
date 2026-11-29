@@ -29,13 +29,18 @@ public class BondOvsTests : IDisposable
 
     bool BridgeInPlace() => File.Exists(P("/etc/netplan/90-ursanas-ovs-ovsbr0.yaml")) || File.Exists(P("/etc/network/interfaces.d/ursanas-ovs-ovsbr0"));
 
+    // On ifupdown, the aggregation is gone once no file defines it: its first card then has the address.
+    bool BondRemoved() => !BridgeInPlace() && File.Exists(P("/sbin/ifup"))
+        && !Directory.GetFiles(P("/etc/network"), "*", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("iface bond0 ", StringComparison.Ordinal));
+
     (NetworkChangeService Svc, FakeRunner Runner) Make()
     {
         var runner = new FakeRunner
         {
             Handler = c =>
             {
-                var dev = BridgeInPlace() ? "ovsbr0" : "bond0";
+                var removed = BondRemoved();
+                var dev = BridgeInPlace() ? "ovsbr0" : removed ? "eth0" : "bond0";
                 if (c.File == "ovs-vsctl")
                 {
                     if (c.Args.Contains("list-br")) return new CommandResult(0, BridgeInPlace() ? "ovsbr0\n" : "", "");
@@ -45,7 +50,8 @@ public class BondOvsTests : IDisposable
                 if (c.File == "ip" && c.Args.Contains("neigh")) return new CommandResult(0, Neighbor.Replace("%DEV%", dev), "");
                 if (c.File == "ip" && c.Args.Contains("route")) return new CommandResult(0, c.Args.Contains("-4") ? Route4.Replace("%DEV%", dev) : "[]", "");
                 if (c.File == "ip" && c.Args.Contains("addr") && c.Args.Contains("show"))
-                    return new CommandResult(0, "[" + Eth0 + "," + Eth1 + "," + (BridgeInPlace() ? BondPort + "," + Bridge : BondFree) + "]", "");
+                    return new CommandResult(0, "[" + (removed ? BondFree.Replace("bond0", "eth0").Replace("\"linkinfo\":{\"info_kind\":\"bond\"},", "")
+                        : Eth0 + "," + Eth1 + "," + (BridgeInPlace() ? BondPort + "," + Bridge : BondFree)) + "]", "");
                 return new CommandResult(0, "[]", "");
             },
         };
@@ -53,6 +59,7 @@ public class BondOvsTests : IDisposable
         {
             ["Network:Root"] = root, ["Network:PendingFile"] = P("/state/pending.json"), ["Network:SysClassNet"] = P("/sys/class/net"),
             ["Network:ResolvConf:0"] = P("/none"), ["Network:VerifySeconds"] = "1", ["Network:VerifyPollMs"] = "50",
+            ["Network:BackupDir"] = P("/backup"),
         }).Build();
         return (new NetworkChangeService(runner, new NetworkService(runner, cfg), cfg, NullLogger<NetworkChangeService>.Instance), runner);
     }
@@ -104,8 +111,134 @@ public class BondOvsTests : IDisposable
         Assert.Contains("iface eth0 inet manual\n    bond-master bond0", bond);   // les membres restent
 
         await svc.UplinkAsync(new OvsUplinkRequest(false, "ovsbr0"));
-        var back = File.ReadAllText(P("/etc/network/interfaces.d/ursanas-bond0"));
-        Assert.Contains("iface bond0 inet static\n    bond-slaves eth0 eth1\n    bond-mode active-backup", back);
+        // One block again, as when the aggregation was created: no second file.
+        Assert.False(File.Exists(P("/etc/network/interfaces.d/ursanas-bond0")));
+        var back = File.ReadAllText(P("/etc/network/interfaces.d/ursanas-bond-bond0"));
+        Assert.StartsWith("# ursanas-bond bond0 eth0,eth1\n", back);
+        Assert.Contains("auto bond0\niface bond0 inet static\n    bond-slaves eth0 eth1\n    bond-mode active-backup", back);
+        Assert.Contains("hwaddress ether 00:15:5d:00:aa:01", back);
         Assert.Contains("address 192.168.1.50/24", back);
+        Assert.Contains("iface eth1 inet manual\n    bond-master bond0\n# end ursanas-bond bond0", back);
+    }
+
+    const string Main = "source /etc/network/interfaces.d/*\n\nauto lo\niface lo inet loopback\n";
+
+    void Ifupdown(string main = Main)
+    {
+        Directory.CreateDirectory(P("/etc/network/interfaces.d"));
+        Directory.CreateDirectory(P("/sbin"));
+        File.WriteAllText(P("/sbin/ifup"), "");
+        File.WriteAllText(P("/etc/network/interfaces"), main);
+    }
+
+    string[] NetworkFiles() => [P("/etc/network/interfaces"), .. Directory.GetFiles(P("/etc/network/interfaces.d"))];
+    string AllNetworkText() => string.Join('\n', NetworkFiles().Select(File.ReadAllText));
+    int Count(string line) => AllNetworkText().Split('\n').Count(l => l == line);
+
+    [Fact]
+    public async Task The_port_of_a_bridge_is_only_started_by_the_bridge()
+    {
+        Ifupdown();
+        File.WriteAllText(P("/etc/network/interfaces.d/ursanas-bond-bond0"), IfupdownConfig.GenerateBond(BondReq, ["eth0", "eth1"], "802.3ad", "00:15:5d:00:aa:01"));
+        var (svc, _) = Make();
+
+        await svc.UplinkAsync(new OvsUplinkRequest(true, "bond0"));
+
+        Assert.Equal(0, Count("auto bond0"));
+        Assert.Equal(1, Count("auto ovsbr0"));
+        Assert.Equal(1, Count("allow-ovsbr0 bond0"));
+    }
+
+    [Fact]
+    public async Task An_aggregation_that_was_a_port_keeps_its_mode_when_it_is_edited_and_leaves_nothing_when_removed()
+    {
+        Ifupdown();
+        File.WriteAllText(P("/etc/network/interfaces.d/ursanas-bond-bond0"), IfupdownConfig.GenerateBond(BondReq, ["eth0", "eth1"], "802.3ad", "00:15:5d:00:aa:01"));
+        var (svc, _) = Make();
+        await svc.UplinkAsync(new OvsUplinkRequest(true, "bond0"));
+        await svc.UplinkAsync(new OvsUplinkRequest(false, "ovsbr0"));
+        Assert.Equal(1, Count("    bond-mode 802.3ad"));
+
+        await svc.BondAsync(new BondRequest(false, "bond0", [], ""));
+
+        Assert.DoesNotContain("iface bond0", AllNetworkText());
+        Assert.DoesNotContain("bond-", AllNetworkText().Replace("ursanas-bond", ""));
+        Assert.Contains("iface eth0 inet static", AllNetworkText());
+    }
+
+    // As earlier versions left it after the bridge was removed: the members in the block, the addressing in a second file.
+    void SplitBond()
+    {
+        Ifupdown();
+        File.WriteAllText(P("/etc/network/interfaces.d/ursanas-bond-bond0"),
+            "# ursanas-bond bond0 eth0,eth1\n# Written by UrsaNAS.\nauto bond0\niface eth0 inet manual\n    bond-master bond0\n\niface eth1 inet manual\n    bond-master bond0\n# end ursanas-bond bond0\n");
+        File.WriteAllText(P("/etc/network/interfaces.d/ursanas-bond0"),
+            "# Written by UrsaNAS.\niface bond0 inet static\n    bond-slaves eth0 eth1\n    bond-mode balance-alb\n    address 192.168.1.50/24\niface bond0 inet6 auto\n");
+    }
+
+    [Fact]
+    public async Task Editing_an_aggregation_left_in_two_files_makes_it_whole_again()
+    {
+        SplitBond();
+        var (svc, _) = Make();
+
+        await svc.EditAsync(BondReq);
+
+        Assert.False(File.Exists(P("/etc/network/interfaces.d/ursanas-bond0")));
+        Assert.Equal(1, Count("iface bond0 inet static"));
+        Assert.Equal(1, Count("auto bond0"));
+        Assert.Equal(1, Count("    bond-mode balance-alb"));
+    }
+
+    [Fact]
+    public async Task Removing_an_aggregation_left_in_two_files_leaves_nothing_of_it()
+    {
+        SplitBond();
+        var (svc, _) = Make();
+
+        await svc.BondAsync(new BondRequest(false, "bond0", [], ""));
+
+        Assert.False(File.Exists(P("/etc/network/interfaces.d/ursanas-bond0")));
+        Assert.DoesNotContain("iface bond0", AllNetworkText());
+    }
+
+    [Fact]
+    public async Task Bridges_made_before_are_repaired_once_with_a_copy_of_the_file()
+    {
+        const string before = "source /etc/network/interfaces.d/*\n\nauto lo eth0 eth3\niface lo inet loopback\n\n# The primary network interface\nallow-hotplug eth0";
+        Ifupdown(before);
+        var bridge = IfupdownConfig.GenerateOvsBridge(BondReq with { Iface = "ovsbr0" }, "eth0", null);
+        File.WriteAllText(P("/etc/network/interfaces.d/ursanas-ovs-ovsbr0"), bridge);
+        var (svc, runner) = Make();
+
+        await svc.RepairBridgePortsAsync();
+        await svc.RepairBridgePortsAsync();
+
+        Assert.Equal("source /etc/network/interfaces.d/*\n\nauto lo eth3\niface lo inet loopback\n\n# The primary network interface",
+            File.ReadAllText(P("/etc/network/interfaces")));
+        Assert.Equal(bridge, File.ReadAllText(P("/etc/network/interfaces.d/ursanas-ovs-ovsbr0")));
+        Assert.Equal(before, File.ReadAllText(Assert.Single(Directory.GetFiles(P("/backup")))));
+        Assert.Empty(runner.Calls); // the network is not touched
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nothing_is_repaired_without_a_bridge_of_ours_or_during_a_change(bool pending)
+    {
+        const string main = Main + "\nallow-hotplug eth0\niface eth0 inet manual\n    ovs_bridge handmade\n";
+        Ifupdown(main);
+        if (pending)
+        {
+            File.WriteAllText(P("/etc/network/interfaces.d/ursanas-ovs-ovsbr0"), IfupdownConfig.GenerateOvsBridge(BondReq with { Iface = "ovsbr0" }, "eth0", null));
+            Directory.CreateDirectory(P("/state"));
+            File.WriteAllText(P("/state/pending.json"), "{}");
+        }
+        var (svc, _) = Make();
+
+        await svc.RepairBridgePortsAsync();
+
+        Assert.Equal(main, File.ReadAllText(P("/etc/network/interfaces")));
+        Assert.False(Directory.Exists(P("/backup")));
     }
 }

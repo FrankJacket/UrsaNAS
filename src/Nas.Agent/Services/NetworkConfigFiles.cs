@@ -174,6 +174,30 @@ public static partial class IfupdownConfig
         return string.Join("\n", output);
     }
 
+    /// <summary>
+    /// Takes the interface out of the "auto" and "allow-hotplug" lines; the other interfaces of a line stay. The port of a bridge
+    /// is started by the bridge alone: started on its own at boot, it can come up before the bridge exists, after which ifup
+    /// holds it as configured and never adds it to the bridge.
+    /// </summary>
+    public static string DropAuto(string text, string iface)
+    {
+        var output = new List<string>();
+        foreach (var line in text.Replace("\r", "").Split('\n'))
+        {
+            var words = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length >= 2 && words[0] is "auto" or "allow-auto" or "allow-hotplug" && words.Skip(1).Contains(iface))
+            {
+                if (words.Skip(1).Any(w => w != iface)) output.Add(string.Join(' ', words.Where((w, i) => i == 0 || w != iface)));
+                continue;
+            }
+            output.Add(line);
+        }
+        return string.Join("\n", output);
+    }
+
+    /// <summary>Nothing but comments and empty lines: a file of ours in this state can be deleted.</summary>
+    public static bool OnlyComments(string text) => text.Split('\n').All(l => l.Trim() is "" || l.TrimStart().StartsWith('#'));
+
     /// <summary>L'interface est-elle démarrée au boot par ce texte (« auto » ou « allow-hotplug ») ?</summary>
     public static bool HasAuto(string text, string iface) => text.Replace("\r", "").Split('\n').Any(l =>
     {
