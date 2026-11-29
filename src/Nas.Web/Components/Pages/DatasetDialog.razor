@@ -12,7 +12,7 @@
                 <MudSelectItem T="string" Value="@d">@d</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField @bind-Value="name" Label="@L["Name"]" Immediate="true" Disabled="busy" AutoFocus="true" HelperText="@L["Full name: {0}", $"{parent}/{name}"]" />
+        <MudTextField @bind-Value="name" Label="@L["Name"]" Disabled="busy" AutoFocus="true" HelperText="@L["Full name: {0}", $"{parent}/{name}"]" />
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>

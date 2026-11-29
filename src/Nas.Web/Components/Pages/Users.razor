@@ -21,9 +21,9 @@
         <MudTd>@ProfileOf(context.Name).FullName</MudTd>
         <MudTd>@ProfileOf(context.Name).Email</MudTd>
         <MudTd Style="text-align:right">
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="() => EditUser(context)">@L["Edit user"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="() => ChangePassword(context)">@L["Password"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="@(context.Name == me)" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit user"]" OnClick="() => EditUser(context)" />
+            <RowAction Icon="@Icons.Material.Filled.Key" Title="@L["Password"]" OnClick="() => ChangePassword(context)" />
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="@(context.Name == me)" OnClick="() => Delete(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No users."]</MudText></NoRecordsContent>

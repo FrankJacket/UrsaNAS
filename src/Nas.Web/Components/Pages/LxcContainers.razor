@@ -47,15 +47,15 @@ else if (status is not null)
             <MudTd Style="text-align:right; white-space:nowrap">
                 @if (context.State == "stopped")
                 {
-                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick='() => Act(context, "start", L["Container started."])'>@L["Start"]</MudButton>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Start"]" Color="Color.Primary" Disabled="busy" OnClick='() => Act(context, "start", L["Container started."])' />
+                    <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(context)" />
                 }
                 else
                 {
-                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Terminal" Disabled="@(context.State != "running")" Href="@(Nav is null ? "/lxc/terminal/" + Uri.EscapeDataString(context.Name) : null)" OnClick="@(() => Nav?.ShowTerminal(context.Name))">@L["Terminal"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.Terminal" Title="@L["Terminal"]" Color="Color.Primary" Disabled="@(context.State != "running")" Href="@(Nav is null ? "/lxc/terminal/" + Uri.EscapeDataString(context.Name) : null)" OnClick="@(() => Nav?.ShowTerminal(context.Name))" />
                     <MudTooltip Text="@L["Open the terminal in a new window"]"><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.OpenInNew" Disabled="@(context.State != "running")" OnClick="() => OpenWindow(context.Name)" /></MudTooltip>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick='() => Act(context, "shutdown", L["Container stopped."])'>@L["Shut down"]</MudButton>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Disabled="busy" OnClick="() => PowerOff(context)">@L["Power off"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.PowerSettingsNew" Title="@L["Shut down"]" Disabled="busy" OnClick='() => Act(context, "shutdown", L["Container stopped."])' />
+                    <RowAction Icon="@Icons.Material.Filled.PowerOff" Title="@L["Power off"]" Color="Color.Warning" Disabled="busy" OnClick="() => PowerOff(context)" />
                 }
             </MudTd>
         </RowTemplate>

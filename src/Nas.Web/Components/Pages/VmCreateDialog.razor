@@ -8,7 +8,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Name"]" Immediate="true" Disabled="busy" AutoFocus="true" />
+        <MudTextField @bind-Value="name" Label="@L["Name"]" Disabled="busy" AutoFocus="true" />
         <MudStack Row="true" Class="mt-2">
             <MudNumericField T="int" @bind-Value="vcpus" Label="@L["Processors"]" Min="1" Max="@Rules.MaxVmCpus" HideSpinButtons="true" Disabled="busy" />
             <MudNumericField T="int" @bind-Value="memoryMb" Label="@L["Memory (MB)"]" Min="64" HideSpinButtons="true" Disabled="busy" />

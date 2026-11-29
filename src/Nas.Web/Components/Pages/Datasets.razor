@@ -20,10 +20,10 @@
         <MudTd>@Fmt.Size(context.AvailBytes, L.Lang)</MudTd>
         <MudTd><code>@context.Mountpoint</code></MudTd>
         <MudTd Style="text-align:right">
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.PhotoCamera" OnClick="() => Snapshot(context)">@L["Snapshot"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.PhotoCamera" Title="@L["Snapshot"]" OnClick="() => Snapshot(context)" />
             @if (context.Name.Contains('/'))
             {
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" OnClick="() => Delete(context)" />
             }
         </MudTd>
     </RowTemplate>
@@ -39,7 +39,7 @@
         <MudTd>@Fmt.Dt(context.Created.UtcDateTime)</MudTd>
         <MudTd>@Fmt.Size(context.UsedBytes, L.Lang)</MudTd>
         <MudTd Style="text-align:right">
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="() => DeleteSnapshot(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" OnClick="() => DeleteSnapshot(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No snapshots."]</MudText></NoRecordsContent>

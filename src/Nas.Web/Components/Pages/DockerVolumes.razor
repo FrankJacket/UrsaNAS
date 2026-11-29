@@ -28,7 +28,7 @@
         <MudTd>@context.Driver</MudTd>
         <MudTd><code>@context.Mountpoint</code></MudTd>
         <MudTd Style="text-align:right">
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => DeleteVolume(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => DeleteVolume(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No volumes."]</MudText></NoRecordsContent>
@@ -67,7 +67,7 @@
                         {
                             <tr>
                                 <th>@L["Operation"]</th>
-                                <td><MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => DeleteNetwork(n)">@L["Delete network"]</MudButton></td>
+                                <td><RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete network"]" Color="Color.Error" Disabled="busy" OnClick="() => DeleteNetwork(n)" /></td>
                             </tr>
                         }
                     </tbody>

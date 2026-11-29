@@ -6,7 +6,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Folder name"]" Immediate="true" Disabled="busy" AutoFocus="true" HelperText="@L["The disk will appear under /mnt/{0}", name]" />
+        <MudTextField @bind-Value="name" Label="@L["Folder name"]" Disabled="busy" AutoFocus="true" HelperText="@L["The disk will appear under /mnt/{0}", name]" />
         <MudCheckBox T="bool" @bind-Value="persistent" Label="@L["Mount at every start"]" Disabled="busy" />
     </DialogContent>
     <DialogActions>

@@ -10,7 +10,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="job.Name" Label="@L["Job name"]" Immediate="true" Disabled="busy" AutoFocus="@(job.Id == 0)" Class="mb-3" />
+        <MudTextField @bind-Value="job.Name" Label="@L["Job name"]" Disabled="busy" AutoFocus="@(job.Id == 0)" Class="mb-3" />
 
         <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-3">
             <MudTabPanel Text="@L["What to back up"]">

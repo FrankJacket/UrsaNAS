@@ -1138,7 +1138,7 @@ public static class French
         ["The container is removed. Its volumes and the files it wrote in mounted folders are kept. A running container must be stopped first."] =
             "Le conteneur est supprimé. Ses volumes et les fichiers écrits dans les dossiers montés sont conservés. Un conteneur en marche doit d'abord être arrêté.",
         ["Downloaded first if it is not on the NAS yet (the first start can take a while)."] = "Téléchargée d'abord si elle n'est pas encore sur le NAS (le premier démarrage peut être long).",
-        ["Name (optional)"] = "Nom (facultatif)",
+        ["Give the container a name."] = "Donnez un nom au conteneur.",
         ["Restart policy"] = "Politique de redémarrage",
         ["Never"] = "Jamais",
         ["Unless stopped by hand"] = "Sauf arrêt manuel",

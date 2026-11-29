@@ -41,9 +41,9 @@
         <MudTd Style="text-align:right; white-space:nowrap">
             @if (Outdated(context).Count > 0)
             {
-                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Info" StartIcon="@Icons.Material.Filled.SystemUpdateAlt" Class="mr-2" Disabled="busy" OnClick="() => Update(context)">@L["Update"]</MudButton>
+                <RowAction Icon="@Icons.Material.Filled.SystemUpdateAlt" Title="@L["Update"]" Color="Color.Info" Disabled="busy" OnClick="() => Update(context)" />
             }
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No images."]</MudText></NoRecordsContent>

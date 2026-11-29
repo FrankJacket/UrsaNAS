@@ -34,7 +34,7 @@
         <MudAutocomplete T="string" @bind-Value="image" SearchFunc="SearchImages" Label="@L["Image"]" Placeholder="nginx:latest"
                          MinCharacters="0" MaxItems="50" CoerceText="false" CoerceValue="true" Disabled="busy" AutoFocus="true"
                          HelperText="@L["Pick an image already on the NAS, or type a name to download (the first start can take a while)."]" />
-        <MudTextField @bind-Value="name" Label="@L["Name (optional)"]" Immediate="true" Disabled="busy" Class="mt-2" />
+        <MudTextField @bind-Value="name" Label="@L["Name"]" Disabled="busy" Class="mt-2" />
         <MudAutocomplete T="string" @bind-Value="network" SearchFunc="SearchNetworks" Label="@L["Network"]" Placeholder="@L["Default network (bridge)"]"
                          MinCharacters="0" MaxItems="50" CoerceText="false" CoerceValue="true" Disabled="busy" Class="mt-2"
                          HelperText="@(NewNetwork ? L["This network does not exist yet: it will be created."] : L["Pick an existing network, or type a new name to create one. Empty: default network."])" />
@@ -69,8 +69,8 @@
         {
             var row = e;
             <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-                <MudTextField @bind-Value="row.Name" Label="@L["Variable name"]" Placeholder="TZ" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="busy" />
-                <MudTextField @bind-Value="row.Value" Label="@L["Value"]" Placeholder="America/Toronto" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="busy" />
+                <MudTextField @bind-Value="row.Name" Label="@L["Variable name"]" Placeholder="TZ" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="busy" />
+                <MudTextField @bind-Value="row.Value" Label="@L["Value"]" Placeholder="America/Toronto" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="busy" />
                 <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="() => env.Remove(row)" Disabled="busy" aria-label="@L["Remove"]" />
             </MudStack>
         }
@@ -85,7 +85,7 @@
             <MudStack @key="row" Row="true" AlignItems="AlignItems.Center" Class="mb-2">
                 <NasPathField Docker="true" Value="@row.Host" ValueChanged="(string v) => row.Host = v" Label="@L["Folder of the NAS"]"
                               Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="busy" />
-                <MudTextField @bind-Value="row.Container" Label="@L["Path in the container"]" Placeholder="/data" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="busy" />
+                <MudTextField @bind-Value="row.Container" Label="@L["Path in the container"]" Placeholder="/data" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="busy" />
                 <MudSelect T="string" @bind-Value="row.Mode" Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width:190px; max-width:190px" Disabled="busy">
                     <MudSelectItem T="string" Value='"rw"'>@L["Read and write"]</MudSelectItem>
                     <MudSelectItem T="string" Value='"ro"'>@L["Read only"]</MudSelectItem>
@@ -259,6 +259,7 @@
     async Task Save()
     {
         error = null;
+        if (string.IsNullOrWhiteSpace(name)) { error = L["Give the container a name."]; return; }
         var portList = new List<string>();
         foreach (var p in ports.Where(p => p.Host is not null || p.Container is not null))
         {

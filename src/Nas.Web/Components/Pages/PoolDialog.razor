@@ -6,7 +6,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Pool name"]" Immediate="true" Disabled="busy" AutoFocus="true"
+        <MudTextField @bind-Value="name" Label="@L["Pool name"]" Disabled="busy" AutoFocus="true"
                       HelperText="@L["Mounted on {0}", $"/srv/zfs/{name}"]" />
         <MudSelect T="string" @bind-Value="layout" Label="@L["Type"]" Disabled="busy" HelperText="@LayoutHelp">
             <MudSelectItem T="string" Value="@("mirror")">@L["Mirror (2 or more disks, everything is copied)"]</MudSelectItem>

@@ -84,20 +84,19 @@
                 <MudCardActions>
                     @if (running)
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Filled.Stop" OnClick="() => Cancel(job)">@L["Cancel"]</MudButton>
+                        <RowAction Icon="@Icons.Material.Filled.Stop" Title="@L["Cancel"]" Color="Color.Warning" OnClick="() => Cancel(job)" />
                     }
                     else
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="() => RunNow(job)"
-                                   Disabled="@(disk is not { State: BackupDiskState.Connected })">@L["Run now"]</MudButton>
+                        <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Run now"]" Color="Color.Primary" Disabled="@(disk is not { State: BackupDiskState.Connected })" OnClick="() => RunNow(job)" />
                     }
                     @if (disk is { State: BackupDiskState.NotInitialised or BackupDiskState.OtherDisk })
                     {
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Usb" OnClick="() => InitDisk(job)">@(disk.State == BackupDiskState.OtherDisk ? L["Use this disk"] : L["Initialise the disk"])</MudButton>
+                        <RowAction Icon="@Icons.Material.Filled.Usb" Title="@(disk.State == BackupDiskState.OtherDisk ? L["Use this disk"] : L["Initialise the disk"])" OnClick="() => InitDisk(job)" />
                     }
                     <MudSpacer />
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="() => Edit(job)" Disabled="running">@L["Edit"]</MudButton>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="() => Delete(job)" Disabled="running">@L["Delete"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="running" OnClick="() => Edit(job)" />
+                    <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="running" OnClick="() => Delete(job)" />
                 </MudCardActions>
             </MudCard>
         </MudItem>

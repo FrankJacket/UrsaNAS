@@ -35,14 +35,14 @@ else if (loaded && types.Count == 0)
         <MudTd Style="text-align:right">
             @if (context.Mounted)
             {
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.LinkOff" OnClick="() => Unmount(context)">@L["Unmount"]</MudButton>
+                <RowAction Icon="@Icons.Material.Filled.LinkOff" Title="@L["Unmount"]" OnClick="() => Unmount(context)" />
             }
             else
             {
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Link" OnClick="() => Mount(context)">@L["Mount"]</MudButton>
+                <RowAction Icon="@Icons.Material.Filled.Link" Title="@L["Mount"]" OnClick="() => Mount(context)" />
             }
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="() => Edit(context)">@L["Edit"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="() => Delete(context)">@L["Remove"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" OnClick="() => Edit(context)" />
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" OnClick="() => Delete(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No remote storage."]</MudText></NoRecordsContent>

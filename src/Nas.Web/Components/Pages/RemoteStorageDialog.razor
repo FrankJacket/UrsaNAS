@@ -17,7 +17,7 @@
                 <MudSelectItem T="string" Value="@t">@TypeLabel(t)</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField @bind-Value="name" Label="@L["Folder name"]" Immediate="true" Disabled="@(busy || editing)" HelperText="@L["The storage will appear under /srv/remote/{0}", name]" />
+        <MudTextField @bind-Value="name" Label="@L["Folder name"]" Disabled="@(busy || editing)" HelperText="@L["The storage will appear under /srv/remote/{0}", name]" />
         @if (cloud)
         {
             <MudTextField @bind-Value="path" Label="@L["Folder in the account (optional)"]" Disabled="busy" HelperText="@L["Empty: the whole account. For example Documents/Photos"]" />
@@ -36,7 +36,7 @@
                     {
                         <MudText Typo="Typo.body2">@L["Open this page, authorize the access, then paste the code Dropbox shows:"]</MudText>
                         <MudText Typo="Typo.body2" Class="mb-2"><MudLink Href="@dbx.AuthUrl" Target="_blank">@L["Open Dropbox"]</MudLink></MudText>
-                        <MudTextField @bind-Value="dbxCode" Label="@L["Code from Dropbox"]" Immediate="true" Disabled="busy" />
+                        <MudTextField @bind-Value="dbxCode" Label="@L["Code from Dropbox"]" Disabled="busy" />
                         <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="CompleteDropbox" Disabled="@(busy || dbxCode.Trim().Length == 0)" Class="mt-2">@L["Validate the code"]</MudButton>
                     }
                     else if (type == "dropbox")
@@ -61,7 +61,7 @@
             {
                 <MudText Typo="Typo.body2" Class="mt-3">@L["Sign in from a computer where rclone is installed, then paste the result here:"]</MudText>
                 <MudText Typo="Typo.body2" Class="mb-2"><code>rclone authorize "@type"</code></MudText>
-                <MudTextField Value="token" ValueChanged="OnTokenTyped" T="string" Label="@L["Access token"]" Lines="4" Variant="Variant.Outlined" Disabled="busy" Immediate="true"
+                <MudTextField Value="token" ValueChanged="OnTokenTyped" T="string" Label="@L["Access token"]" Lines="4" Variant="Variant.Outlined" Disabled="busy"
                               HelperText="@L["The whole text the command prints (it contains access_token). Kept in a file only root can read."]" />
             }
             else if (device is null && dbx is null && !ownApp)

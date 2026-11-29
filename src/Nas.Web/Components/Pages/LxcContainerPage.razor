@@ -86,8 +86,8 @@
                                 <td>@Fmt.Dt(snap.Created.UtcDateTime)</td>
                                 <td>@Fmt.Size(snap.UsedBytes, L.Lang)</td>
                                 <td style="text-align:right; white-space:nowrap">
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(busy || !Stopped)" OnClick="() => RestoreSnapshot(snap)">@L["Restore"]</MudButton>
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="busy" OnClick="() => DeleteSnapshot(snap)">@L["Delete"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.Restore" Title="@L["Restore"]" Disabled="@(busy || !Stopped)" OnClick="() => RestoreSnapshot(snap)" />
+                                    <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => DeleteSnapshot(snap)" />
                                 </td>
                             </tr>
                         }
@@ -130,7 +130,7 @@
                                 <td style="word-break:break-all"><code>@folder.Target</code></td>
                                 <td>@(folder.ReadOnly ? L["Read only"] : L["Read and write"])</td>
                                 <td style="text-align:right">
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="@(busy || !Stopped)" OnClick="() => RemoveFolder(folder)">@L["Remove"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" Disabled="@(busy || !Stopped)" OnClick="() => RemoveFolder(folder)" />
                                 </td>
                             </tr>
                         }

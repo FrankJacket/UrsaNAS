@@ -33,7 +33,7 @@
                 </tr>
             </tbody>
         </MudSimpleTable>
-        <MudTextField T="string" @bind-Value="name" Label="@L["Name"]" Immediate="true" Disabled="busy" Class="mt-2"
+        <MudTextField T="string" @bind-Value="name" Label="@L["Name"]" Disabled="busy" Class="mt-2"
                       Error="@(NameError is not null)" ErrorText="@NameError" />
         <MudSelect T="string" @bind-Value="bridge" Label="@L["Network"]" Class="mt-2" Disabled="busy">
             @if (Nat)

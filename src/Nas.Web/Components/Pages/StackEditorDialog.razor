@@ -11,12 +11,12 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3" Style="white-space:pre-wrap">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Stack name"]" Immediate="true" Disabled="@(busy || Existing is not null)"
+        <MudTextField @bind-Value="name" Label="@L["Stack name"]" Disabled="@(busy || Existing is not null)"
                       HelperText="@L["Lowercase letters, digits, _ and -."]" AutoFocus="@(Existing is null)" />
         @* Les deux onglets restent affichés (KeepPanelsAlive) : l'aide à la saisie YAML se branche sur la zone du compose.yml dès l'ouverture. *@
         <MudTabs Elevation="0" Rounded="false" TabPanelsClass="pt-3" KeepPanelsAlive="true" Class="mt-2">
             <MudTabPanel Text="@L["Compose file"]">
-                <MudTextField @bind-Value="content" Label="compose.yml" Lines="18" Immediate="true" DebounceInterval="600" OnDebounceIntervalElapsed="Validate" Disabled="busy" Class="compose-text"
+                <MudTextField @bind-Value="content" Label="compose.yml" Lines="18" DebounceInterval="600" OnDebounceIntervalElapsed="Validate" Disabled="busy" Class="compose-text"
                               UserAttributes='@(new Dictionary<string, object> { ["id"] = "stack-text", ["spellcheck"] = "false" })' />
                 @* Un seul bandeau : seuls sa severite et son texte changent (le resultat precedent reste, attenue, pendant une nouvelle validation). *@
                 <MudAlert Severity="@CheckSeverity" Dense="true" Class="@("mt-2 compose-check" + (checking ? " checking" : ""))" Style="white-space:pre-wrap">@CheckText</MudAlert>
@@ -25,7 +25,7 @@
                 <MudText Typo="Typo.caption" Class="d-block mt-1">@L["The path is inserted where the cursor is. Docker gives containers full access to it, whatever the share permissions."]</MudText>
             </MudTabPanel>
             <MudTabPanel Text="@L["Environment file"]">
-                <MudTextField @bind-Value="env" Label=".env" Lines="18" Immediate="true" DebounceInterval="600" OnDebounceIntervalElapsed="Validate" Disabled="busy" Class="compose-text"
+                <MudTextField @bind-Value="env" Label=".env" Lines="18" DebounceInterval="600" OnDebounceIntervalElapsed="Validate" Disabled="busy" Class="compose-text"
                               Placeholder="MYSQL_ROOT_PASSWORD=change-me" UserAttributes='@(new Dictionary<string, object> { ["spellcheck"] = "false", ["autocomplete"] = "off" })' />
                 <MudText Typo="Typo.caption" Class="d-block mt-1">@L["Saved as .env next to compose.yml. One NAME=value per line; lines starting with # are comments. The compose file can use these values as variables. Leave it empty for no .env file."]</MudText>
             </MudTabPanel>

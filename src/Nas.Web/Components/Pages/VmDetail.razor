@@ -91,14 +91,14 @@
                             <td style="text-align:right; white-space:nowrap">
                                 @if (disk.Cdrom)
                                 {
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(Running || busy)" OnClick="() => ChangeCdrom(disk)">@L["Change image"]</MudButton>
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(Running || busy || disk.Source is null)" OnClick="() => Eject(disk)">@L["Eject"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.Album" Title="@L["Change image"]" Disabled="@(Running || busy)" OnClick="() => ChangeCdrom(disk)" />
+                                    <RowAction Icon="@Icons.Material.Filled.Eject" Title="@L["Eject"]" Disabled="@(Running || busy || disk.Source is null)" OnClick="() => Eject(disk)" />
                                 }
                                 else
                                 {
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(Running || busy)" OnClick="() => Resize(disk)">@L["Resize"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.Height" Title="@L["Resize"]" Disabled="@(Running || busy)" OnClick="() => Resize(disk)" />
                                 }
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="@(Running || busy)" OnClick="() => RemoveDisk(disk)">@L["Remove"]</MudButton>
+                                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" Disabled="@(Running || busy)" OnClick="() => RemoveDisk(disk)" />
                             </td>
                         </tr>
                     }
@@ -121,8 +121,8 @@
                             <td>@nic.Model</td>
                             <td>@NetText(nic)</td>
                             <td style="text-align:right; white-space:nowrap">
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(Running || busy || nic.Mac.Length == 0)" OnClick="() => EditNic(nic)">@L["Edit"]</MudButton>
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="@(Running || busy || nic.Mac.Length == 0)" OnClick="() => RemoveNic(nic)">@L["Remove"]</MudButton>
+                                <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="@(Running || busy || nic.Mac.Length == 0)" OnClick="() => EditNic(nic)" />
+                                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" Disabled="@(Running || busy || nic.Mac.Length == 0)" OnClick="() => RemoveNic(nic)" />
                             </td>
                         </tr>
                     }
@@ -131,7 +131,7 @@
         </MudTabPanel>
 
         <MudTabPanel Text="@L["Options"]">
-            <MudTextField @bind-Value="description" Label="@L["Description"]" Lines="3" MaxLength="500" Immediate="true" Disabled="@(Running || busy)" Class="mb-3" T="string" TextChanged="() => dirty = true" />
+            <MudTextField @bind-Value="description" Label="@L["Description"]" Lines="3" MaxLength="500" Disabled="@(Running || busy)" Class="mb-3" T="string" TextChanged="() => dirty = true" />
             <MudCheckBox T="bool" Value="autostart" Label="@L["Start at boot"]" Disabled="@(Running || busy)" ValueChanged="(bool v) => { autostart = v; dirty = true; }" />
             <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">@L["Boot order"]</MudText>
             <MudText Typo="Typo.caption" Class="d-block mb-2">@L["Tick the devices to start from, and order them with the arrows."]</MudText>
@@ -177,8 +177,8 @@
                             <td>@snap.Created</td>
                             <td>@(snap.Parent ?? "")</td>
                             <td style="text-align:right; white-space:nowrap">
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick="() => Revert(snap)">@L["Restore"]</MudButton>
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="busy" OnClick="() => DeleteSnapshot(snap)">@L["Delete"]</MudButton>
+                                <RowAction Icon="@Icons.Material.Filled.Restore" Title="@L["Restore"]" Disabled="busy" OnClick="() => Revert(snap)" />
+                                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => DeleteSnapshot(snap)" />
                             </td>
                         </tr>
                     }

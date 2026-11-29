@@ -9,7 +9,7 @@
         }
         <MudTabs @bind-ActivePanelIndex="tab" Elevation="0" Rounded="false" TabPanelsClass="pt-4" KeepPanelsAlive="true">
             <MudTabPanel Text="@L["General"]">
-                <MudTextField @bind-Value="name" Label="@L["Share name"]" Immediate="true" Disabled="@(busy || current is not null)" AutoFocus="@(current is null)"
+                <MudTextField @bind-Value="name" Label="@L["Share name"]" Disabled="@(busy || current is not null)" AutoFocus="@(current is null)"
                               HelperText="@(storage == Plain ? L["Folder: {0}", $"/srv/nas/{name}"] : null)" />
                 <MudSelect T="string" @bind-Value="storage" Label="@L["Storage"]" Disabled="busy" HelperText="@StorageHelp">
                     <MudSelectItem T="string" Value="@Plain">@L["Plain folder ({0})", $"/srv/nas/{name}"]</MudSelectItem>
@@ -36,7 +36,7 @@
                 <MudSwitch T="bool" @bind-Value="nfsOn" Label="@L["Share over NFS"]" Color="Color.Primary" Disabled="busy" />
                 @if (nfsOn)
                 {
-                    <MudTextField @bind-Value="nfsClients" Label="@L["Allowed NFS clients"]" Lines="2" Disabled="busy" Immediate="true" Required="true"
+                    <MudTextField @bind-Value="nfsClients" Label="@L["Allowed NFS clients"]" Lines="2" Disabled="busy" Required="true"
                                   RequiredError="@L["Enter at least one client."]" Placeholder="192.168.1.0/24"
                                   HelperText="@L["IP addresses, networks (192.168.1.0/24) or host names, separated by spaces or commas."]" />
                     <MudSwitch T="bool" @bind-Value="nfsRo" Label="@L["Read-only"]" Color="Color.Primary" Disabled="busy" />

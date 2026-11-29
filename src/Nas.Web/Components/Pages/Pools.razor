@@ -31,11 +31,10 @@
                 </MudStack>
             </CardHeaderContent>
             <CardHeaderActions>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FactCheck" OnClick="() => Scrub(p)">@L["Scrub"]</MudButton>
-                <MudTooltip Text="@(trim is { CanStart: false } ? trim.Text : L["Tells the SSDs of the pool which space is no longer used."])">
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CleaningServices" Disabled="@(trim is { CanStart: false })" OnClick="() => Trim(p)">@L["TRIM"]</MudButton>
-                </MudTooltip>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="() => Destroy(p)">@L["Destroy"]</MudButton>
+                <RowAction Icon="@Icons.Material.Filled.FactCheck" Title="@L["Scrub"]" OnClick="() => Scrub(p)" />
+                <RowAction Icon="@Icons.Material.Filled.CleaningServices" Title="@("TRIM — " + (trim is { CanStart: false } ? trim.Text : L["Tells the SSDs of the pool which space is no longer used."]))"
+                           Disabled="@(trim is { CanStart: false })" OnClick="() => Trim(p)" />
+                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Destroy"]" Color="Color.Error" OnClick="() => Destroy(p)" />
             </CardHeaderActions>
         </MudCardHeader>
         <MudCardContent>

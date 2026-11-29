@@ -16,8 +16,8 @@
     <RowTemplate>
         <MudTd>@Display(context.Name) @if (AclRules.IsFixedGroup(context.Name)) { <MudChip T="string" Size="Size.Small" Class="ml-2" Icon="@Icons.Material.Filled.Lock">@L["Built in"]</MudChip> }</MudTd>
         <MudTd Style="text-align:right">
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" OnClick="() => Edit(context)">@L["Edit"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="@AclRules.IsFixedGroup(context.Name)" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" OnClick="() => Edit(context)" />
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="@AclRules.IsFixedGroup(context.Name)" OnClick="() => Delete(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No groups."]</MudText></NoRecordsContent>

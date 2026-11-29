@@ -276,10 +276,12 @@ public sealed class DockerService(ICommandRunner run, IConfiguration cfg)
     public Task RunContainerAsync(RunContainerRequest r, CancellationToken ct = default)
     {
         if (Rules.ValidateRunContainer(r) is { } e) throw new OperationException(e);
+        // Without one, Docker makes up a name that means nothing to the user.
+        if (string.IsNullOrEmpty(r.Name)) throw new OperationException(Msg.F("Give the container a name."));
         return Mutate(async () =>
         {
             await EnsureNetworkAsync(r.Network, ct);
-            await Ok(RunArgs(r, r.Name ?? "", start: true), "Starting the container", ct);
+            await Ok(RunArgs(r, r.Name, start: true), "Starting the container", ct);
         });
     }
 

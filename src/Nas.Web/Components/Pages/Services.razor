@@ -33,11 +33,11 @@
             {
                 @if (context.Active || context.Enabled)
                 {
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Disabled="busy" OnClick="() => Toggle(context, false)">@L["Disable"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.Stop" Title="@L["Disable"]" Color="Color.Error" Disabled="busy" OnClick="() => Toggle(context, false)" />
                 }
                 else
                 {
-                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick="() => Toggle(context, true)">@L["Enable"]</MudButton>
+                    <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Enable"]" Color="Color.Primary" Disabled="busy" OnClick="() => Toggle(context, true)" />
                 }
             }
         </MudTd>

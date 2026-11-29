@@ -17,7 +17,7 @@
                 <MudSelectItem T="string" Value="@f">@f</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField @bind-Value="label" Label="@(fs == "zfs" ? L["Pool name"] : L["Label (optional)"])" Class="mt-2" Immediate="true" Disabled="busy" HelperText="@(fs == "zfs" ? L["Name of the ZFS pool created on the partition (required)."] : L["1 to 11 characters: letters, digits, - and _."])" />
+        <MudTextField @bind-Value="label" Label="@(fs == "zfs" ? L["Pool name"] : L["Label (optional)"])" Class="mt-2" Disabled="busy" HelperText="@(fs == "zfs" ? L["Name of the ZFS pool created on the partition (required)."] : L["1 to 11 characters: letters, digits, - and _."])" />
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>

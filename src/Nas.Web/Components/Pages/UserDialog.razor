@@ -8,9 +8,9 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["User name"]" HelperText="@(IsNew ? L["Letters, digits, _ and - (saved in lowercase)"] : null)" Immediate="true" Disabled="@(busy || !IsNew)" AutoFocus="@IsNew" />
-        <MudTextField @bind-Value="fullName" Label="@L["Full name"]" MaxLength="NasOperations.MaxFullNameLength" Immediate="true" Disabled="busy" AutoFocus="@(!IsNew)" />
-        <MudTextField @bind-Value="email" Label="@L["Email address"]" InputMode="InputMode.email" Immediate="true" Disabled="busy"
+        <MudTextField @bind-Value="name" Label="@L["User name"]" HelperText="@(IsNew ? L["Letters, digits, _ and - (saved in lowercase)"] : null)" Disabled="@(busy || !IsNew)" AutoFocus="@IsNew" />
+        <MudTextField @bind-Value="fullName" Label="@L["Full name"]" MaxLength="NasOperations.MaxFullNameLength" Disabled="busy" AutoFocus="@(!IsNew)" />
+        <MudTextField @bind-Value="email" Label="@L["Email address"]" InputMode="InputMode.email" Disabled="busy"
                       Validation="@(new Func<string?, string?>(ValidateEmail))" />
         @if (IsNew)
         {

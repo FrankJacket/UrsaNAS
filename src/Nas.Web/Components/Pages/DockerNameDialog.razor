@@ -5,7 +5,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="value" Label="@Label" Placeholder="@Placeholder" HelperText="@Helper" Immediate="true" Disabled="busy" AutoFocus="true" />
+        <MudTextField @bind-Value="value" Label="@Label" Placeholder="@Placeholder" HelperText="@Helper" Disabled="busy" AutoFocus="true" />
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>

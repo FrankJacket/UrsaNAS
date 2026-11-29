@@ -9,7 +9,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="task.Name" Label="@L["Task name"]" Immediate="true" Disabled="busy" AutoFocus="@(task.Id == 0)" Class="mb-3" />
+        <MudTextField @bind-Value="task.Name" Label="@L["Task name"]" Disabled="busy" AutoFocus="@(task.Id == 0)" Class="mb-3" />
 
         <MudTabs Elevation="0" Rounded="true" TabPanelsClass="pt-3" KeepPanelsAlive="true">
             <MudTabPanel Text="@L["Task"]">

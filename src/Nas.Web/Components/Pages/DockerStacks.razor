@@ -35,11 +35,11 @@
             }
         </MudTd>
         <MudTd Style="text-align:right; white-space:nowrap">
-            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick='() => Act(context, "up", L["Stack started."])'>@L["Start"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(busy || context.Total == 0)" OnClick='() => Act(context, "down", L["Stack stopped."])'>@L["Stop"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick="() => Rebuild(context)">@L["Rebuild"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" Disabled="busy" OnClick="() => Edit(context.Name)">@L["Edit"]</MudButton>
-            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => Delete(context)">@L["Delete"]</MudButton>
+            <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Start"]" Color="Color.Primary" Disabled="@(busy || context.Total > 0 && context.Running == context.Total)" OnClick='() => Act(context, "up", L["Stack started."])' />
+            <RowAction Icon="@Icons.Material.Filled.Stop" Title="@L["Stop"]" Color="Color.Warning" Disabled="@(busy || context.Total == 0)" OnClick='() => Act(context, "down", L["Stack stopped."])' />
+            <RowAction Icon="@Icons.Material.Filled.Build" Title="@L["Rebuild"]" Disabled="busy" OnClick="() => Rebuild(context)" />
+            <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="busy" OnClick="() => Edit(context.Name)" />
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(context)" />
         </MudTd>
     </RowTemplate>
     <NoRecordsContent><MudText Class="pa-4">@L["No stacks yet."]</MudText></NoRecordsContent>

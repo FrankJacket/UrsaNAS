@@ -257,11 +257,21 @@ public sealed class DockerServiceTests : IDisposable
         Assert.Equal(["run", "-d", "--restart", "unless-stopped", "--name", "web", "-p", "8080:80", "-e", "TZ=UTC", "-v", "/srv/a:/data:ro", "nginx:latest"], r.Calls.Single());
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Refuse_de_lancer_un_conteneur_sans_nom(string? name)
+    {
+        var r = new Runner(_ => Good);
+        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", name, "no", [], [], [])));
+        Assert.Empty(r.Calls);
+    }
+
     [Fact]
     public async Task Lance_un_conteneur_avec_ses_capacites_et_le_mode_prive()
     {
         var r = new Runner(_ => Good);
-        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], null, true, ["NET_ADMIN", "NET_ADMIN"], ["MKNOD"]));
+        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], null, true, ["NET_ADMIN", "NET_ADMIN"], ["MKNOD"]));
         var run = r.Calls.Single();
         Assert.Contains("--privileged", run);
         Assert.Equal(1, run.Count(a => a == "--cap-add=NET_ADMIN")); // pas de doublon
@@ -269,11 +279,11 @@ public sealed class DockerServiceTests : IDisposable
         Assert.Equal("nginx", run[^1]); // l'image reste en dernier
 
         r.Calls.Clear();
-        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], []));
+        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], []));
         Assert.DoesNotContain(r.Calls.Single(), a => a.StartsWith("--cap") || a == "--privileged");
 
-        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], null, false, ["--rm"])));
-        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], null, false, null, ["cap_chown"])));
+        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], null, false, ["--rm"])));
+        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], null, false, null, ["cap_chown"])));
     }
 
     [Fact]
@@ -325,16 +335,16 @@ public sealed class DockerServiceTests : IDisposable
     {
         var existing = "{\"ID\":\"n1\",\"Name\":\"media\",\"Driver\":\"bridge\",\"Scope\":\"local\"}\n";
         var r = new Runner(a => a[0] == "network" && a[1] == "ls" ? new(0, existing, "") : Good);
-        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], "media"));
+        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], "media"));
         Assert.DoesNotContain(r.Calls, c => c.Take(2).SequenceEqual(["network", "create"]));
         Assert.Contains("--network", r.Calls.Last());
 
         r.Calls.Clear();
-        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], "neuf"));
+        await Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], "neuf"));
         Assert.Contains(r.Calls, c => c.SequenceEqual(["network", "create", "neuf"]));
         Assert.True(r.Calls.FindIndex(c => c[0] == "network" && c[1] == "create") < r.Calls.FindIndex(c => c[0] == "run")); // créé avant le lancement
 
-        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", null, "no", [], [], [], "--rm")));
+        await Assert.ThrowsAsync<OperationException>(() => Svc(r).RunContainerAsync(new RunContainerRequest("nginx", "web", "no", [], [], [], "--rm")));
     }
 
     static Runner Inspecting(string containerJson, Func<IReadOnlyList<string>, CommandResult?>? custom = null) => new(a =>

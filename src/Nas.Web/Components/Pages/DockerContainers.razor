@@ -66,18 +66,19 @@ else if (!loaded)
                         <tr>
                             <th>@L["Operation"]</th>
                             <td style="white-space:nowrap">
-                                @if (c.State == "running")
+                                @* A container that restarts in a loop can be stopped too: otherwise it could not be stopped, nor deleted. *@
+                                @if (c.State is "running" or "restarting")
                                 {
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick='() => Act(c, "stop", L["Container stopped."])'>@L["Stop"]</MudButton>
-                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="busy" OnClick='() => Act(c, "restart", L["Container restarted."])'>@L["Restart"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.Stop" Title="@L["Stop"]" Color="Color.Warning" Disabled="busy" OnClick='() => Act(c, "stop", L["Container stopped."])' />
+                                    <RowAction Icon="@Icons.Material.Filled.RestartAlt" Title="@L["Restart"]" Disabled="busy" OnClick='() => Act(c, "restart", L["Container restarted."])' />
                                 }
                                 else
                                 {
-                                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick='() => Act(c, "start", L["Container started."])'>@L["Start"]</MudButton>
+                                    <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Start"]" Color="Color.Primary" Disabled="busy" OnClick='() => Act(c, "start", L["Container started."])' />
                                 }
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit" Disabled="busy" OnClick="() => Edit(c)">@L["Edit"]</MudButton>
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Article" OnClick="() => Logs(c)">@L["Logs"]</MudButton>
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="busy" OnClick="() => Delete(c)">@L["Delete"]</MudButton>
+                                <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="busy" OnClick="() => Edit(c)" />
+                                <RowAction Icon="@Icons.Material.Filled.Article" Title="@L["Logs"]" OnClick="() => Logs(c)" />
+                                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(c)" />
                             </td>
                         </tr>
                     </tbody>

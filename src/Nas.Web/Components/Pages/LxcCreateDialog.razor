@@ -7,7 +7,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Name"]" Immediate="true" Disabled="busy" AutoFocus="true" />
+        <MudTextField @bind-Value="name" Label="@L["Name"]" Disabled="busy" AutoFocus="true" />
         <MudStack Row="true" Class="mt-2">
             <MudSelect T="string" Value="distribution" ValueChanged="DistributionChanged" Label="@L["Distribution"]" Disabled="busy">
                 @foreach (var d in images.Select(i => i.Distribution).Distinct())

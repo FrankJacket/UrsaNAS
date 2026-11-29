@@ -111,7 +111,7 @@
                         <div style="flex:1; min-width:0">
                             <MudText Typo="Typo.body2" Style="font-weight:600">@L["Unallocated space"]</MudText>
                             <MudText Typo="Typo.body2">@Fmt.Size(d.UnallocatedBytes, L.Lang)</MudText>
-                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Class="pa-0" OnClick="() => CreatePartition(d)">@L["Create a partition"]</MudButton>
+                            <RowAction Icon="@Icons.Material.Filled.Add" Title="@L["Create a partition"]" Color="Color.Primary" OnClick="() => CreatePartition(d)" />
                         </div>
                     </div>
                 }

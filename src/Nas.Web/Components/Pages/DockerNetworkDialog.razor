@@ -8,7 +8,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudTextField @bind-Value="name" Label="@L["Network name"]" Required="true" Immediate="true" Disabled="busy" AutoFocus="true" Class="mb-3" />
+        <MudTextField @bind-Value="name" Label="@L["Network name"]" Required="true" Disabled="busy" AutoFocus="true" Class="mb-3" />
 
         <MudText Typo="Typo.subtitle2">@L["Network driver"]</MudText>
         <MudRadioGroup T="string" @bind-Value="driver" Disabled="busy" Class="mb-2">
@@ -42,13 +42,13 @@
 
         <MudGrid Spacing="2" Class="mt-1">
             <MudItem xs="12" sm="6">
-                <MudTextField @bind-Value="subnet" Label="@L["Subnet"]" Placeholder="172.20.0.0/16" Required="@(driver != "bridge")" Immediate="true" Disabled="busy" />
+                <MudTextField @bind-Value="subnet" Label="@L["Subnet"]" Placeholder="172.20.0.0/16" Required="@(driver != "bridge")" Disabled="busy" />
             </MudItem>
             <MudItem xs="12" sm="6">
-                <MudTextField @bind-Value="gateway" Label="@L["Gateway"]" Placeholder="172.20.0.1" Immediate="true" Disabled="busy" />
+                <MudTextField @bind-Value="gateway" Label="@L["Gateway"]" Placeholder="172.20.0.1" Disabled="busy" />
             </MudItem>
             <MudItem xs="12" sm="6">
-                <MudTextField @bind-Value="ipRange" Label="@L["IP range"]" Placeholder="172.20.10.0/24" Immediate="true" Disabled="busy" />
+                <MudTextField @bind-Value="ipRange" Label="@L["IP range"]" Placeholder="172.20.10.0/24" Disabled="busy" />
             </MudItem>
         </MudGrid>
         <MudCheckBox T="bool" @bind-Value="ipv6" Label="@L["Enable IPv6"]" Disabled="busy" Class="mt-2" />
