@@ -39,6 +39,43 @@ public class LxcMountLineTests
     }
 
     [Fact]
+    public void The_hooks_of_the_check_are_replaced_and_removed_without_touching_other_hooks()
+    {
+        string[] config = ["lxc.hook.pre-start = /usr/local/bin/mine", "lxc.hook.start-host = /usr/local/bin/mine start"];
+        var once = LxcParser.SetCheckHooks(config, "/old/Nas.Agent lxc-check");
+        var twice = LxcParser.SetCheckHooks(once, "/opt/Nas.Agent lxc-check");
+
+        Assert.Equal([.. config, "lxc.hook.pre-start = /opt/Nas.Agent lxc-check pre-start",
+            "lxc.hook.start-host = /opt/Nas.Agent lxc-check start-host"], twice);
+        Assert.Equal(config, LxcParser.SetCheckHooks(twice, null));
+    }
+
+    [Fact]
+    public void A_folder_is_recognized_only_when_it_is_the_one_that_was_mounted()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var dir = Directory.CreateTempSubdirectory("ursanas-same-").FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(dir + "/folder").FullName;
+            var other = Directory.CreateDirectory(dir + "/other").FullName;
+            // The root of this process stands for the root of a container.
+            var root = "/proc/" + Environment.ProcessId + "/root";
+            Assert.True(ContainerFile.SameFolder(folder, root, folder.TrimStart('/')));
+            Assert.False(ContainerFile.SameFolder(folder, root, other.TrimStart('/')));
+            Assert.False(ContainerFile.SameFolder(folder, root, "missing"));
+            Assert.False(ContainerFile.SameFolder(dir + "/missing", root, folder.TrimStart('/')));
+            Assert.False(ContainerFile.SameFolder(folder, "/proc/0/root", folder.TrimStart('/')));
+
+            // The folder replaced by a link to what was mounted: the link is not followed.
+            Directory.Delete(folder);
+            Directory.CreateSymbolicLink(folder, other);
+            Assert.False(ContainerFile.SameFolder(folder, root, other.TrimStart('/')));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void The_start_at_boot_waits_for_the_disks_of_the_folders()
     {
         var text = LxcService.DropIn("/var/lib/lxc/web/rootfs", ["/mnt/my disk", "relative"]);

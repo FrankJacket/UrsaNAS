@@ -91,6 +91,20 @@ public static class LxcParser
         return null;
     }
 
+    /// <summary>
+    /// The hooks that check the NAS folders at every start: ours are replaced, and removed when <paramref name="command"/> is
+    /// null. Hooks written by someone else are left alone.
+    /// </summary>
+    public static List<string> SetCheckHooks(IEnumerable<string> lines, string? command)
+    {
+        var kept = lines.Where(l => !(Split(l.Trim()) is ("lxc.hook.pre-start" or "lxc.hook.start-host", var value)
+            && value.Contains(" " + LxcCheckCommand.Verb + " ", StringComparison.Ordinal))).ToList();
+        if (command is not null)
+            foreach (var phase in new[] { LxcService.BeforeMounts, LxcService.AfterMounts })
+                kept.Add($"lxc.hook.{phase} = {command} {phase}");
+        return kept;
+    }
+
     public static LxcConfig Config(IEnumerable<string> lines)
     {
         bool mapped = false, managed = false, startAuto = false;
@@ -475,12 +489,14 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     {
         if (await StateAsync(name, ct) == "running") return;
         foreach (var m in ReadMounts(name)) await CheckMountAsync(m, ct);
+        ForgetRefusal(name);
         var unit = "lxc@" + name + ".service";
         await run.RunAsync("systemctl", ["reset-failed", unit], ct: ct); // left over from an earlier failure; fails when there is none
         await Ok("systemctl", ["start", unit], "Starting the container", ct);
         // The unit is "started" as soon as lxc-start is launched: wait for the container itself.
         var wait = await run.RunAsync("lxc-wait", ["-n", name, "-s", "RUNNING", "-t", "20"], ct: ct);
         if (wait.ExitCode == 0 && await StateAsync(name, ct) == "running") return;
+        if (Refusal(name) is { } reason) throw new OperationException(reason);
         var log = await run.RunAsync("journalctl", ["-u", unit, "-n", "15", "--no-pager", "-o", "cat"], ct: ct);
         throw new OperationException(Msg.F("{0} failed: {1}", "Starting the container", LastLines(log.StdOut)));
     }

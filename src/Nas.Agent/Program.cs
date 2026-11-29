@@ -26,6 +26,13 @@ public partial class Program
 
     public static void Main(string[] args)
     {
+        // Run by LXC while it starts a container: a short check, not the agent.
+        if (args is [LxcCheckCommand.Verb, ..])
+        {
+            Environment.ExitCode = LxcCheckCommand.RunAsync(args).GetAwaiter().GetResult();
+            return;
+        }
+
         // Lancé par systemd, le dossier courant est « / » : sans ceci le appsettings.json installé à côté du programme n'est pas lu, et l'hôte
         // parcourt « / » (donc les stockages distants montés sous /srv/remote, ce qui peut bloquer le démarrage). Le dossier du programme est la racine du contenu.
         var exeDir = Path.GetDirectoryName(Environment.ProcessPath);

@@ -44,6 +44,9 @@ public sealed partial class LxcService
             if (LxcParser.Mounts(lines).Any(m => m.Target == r.Target)
                 || LxcParser.MountEntries(lines).Any(x => x.Target.Trim('/') == LxcParser.EntryTarget(r.Target)))
                 throw new OperationException(Msg.F("The container's configuration already mounts something on {0}.", r.Target));
+            // Mounted after it, the new folder would cover the one inside it, which the check of a start could not find.
+            if (LxcParser.Mounts(lines).FirstOrDefault(m => m.Target.StartsWith(r.Target + "/", StringComparison.Ordinal)) is { } inner)
+                throw new OperationException(Msg.F("Remove the folder on {1} first: a folder on {0} would hide it.", r.Target, inner.Target));
             var ct = CancellationToken.None;
             var root = await RootAsync(r.Place, ct);
             var path = r.Path.Length == 0 ? root : root + "/" + r.Path;
@@ -70,6 +73,7 @@ public sealed partial class LxcService
             if (!c.Managed) throw new OperationException(Msg.F("UrsaNAS did not create the container “{0}”: its settings are not changed here.", name));
             if (await StateAsync(name, ct) != "stopped") throw new OperationException(Msg.F("Stop the container before changing its NAS folders."));
             var lines = await change(c, (await File.ReadAllLinesAsync(ConfigFile(name), ct)).ToList());
+            lines = LxcParser.SetCheckHooks(lines, LxcParser.Mounts(lines).Count > 0 ? CheckCommand : null);
             WriteConfig(name, lines);
             // The start at boot waits for the disks of the folders.
             if (await UnitEnabledAsync(name, ct)) await EnableAutostartAsync(name, c.RootFs, MountPaths(name), true, ct);

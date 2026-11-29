@@ -211,6 +211,104 @@ public class LxcServiceTests : IDisposable
         Assert.DoesNotContain(_run.Calls, c => c.File == "systemctl" && c.Args[0] == "start");
     }
 
+    string RefusalPath => _dir + "/run/web.refused";
+
+    [Fact]
+    public async Task The_check_at_every_start_is_asked_for_while_the_container_has_folders()
+    {
+        Managed("web");
+        Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/a"));
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/b"));
+        Assert.Single(File.ReadAllLines(LxcPath + "/web/config"), l => l == "lxc.hook.pre-start = /opt/Nas.Agent lxc-check pre-start");
+        Assert.Single(File.ReadAllLines(LxcPath + "/web/config"), l => l == "lxc.hook.start-host = /opt/Nas.Agent lxc-check start-host");
+
+        await _svc.RemoveFolderAsync("web", "/mnt/a");
+        Assert.Contains("lxc.hook.start-host", ConfigText());
+        await _svc.RemoveFolderAsync("web", "/mnt/b");
+        Assert.DoesNotContain("lxc.hook", ConfigText());
+    }
+
+    [Fact]
+    public async Task A_folder_that_would_hide_another_one_is_refused()
+    {
+        Managed("web");
+        Share("photos");
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/data/inside"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/data")));
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/data2"));
+    }
+
+    [Fact]
+    public async Task The_check_before_the_mounts_refuses_a_changed_folder_and_keeps_the_reason()
+    {
+        Managed("web");
+        var path = Share("photos") + "/inbox";
+        Directory.CreateDirectory(path);
+        await _svc.AddFolderAsync("web", Folder("photos", "inbox"));
+        Assert.True(await _svc.CheckStartAsync("web", LxcService.BeforeMounts, null));
+
+        Directory.Delete(path);
+        Assert.False(await _svc.CheckStartAsync("web", LxcService.BeforeMounts, null));
+        Assert.Contains(path, File.ReadAllText(RefusalPath));
+        Assert.Contains(_run.Calls, c => c.File == "logger" && c.Args[^1].Contains(path));
+
+        Directory.CreateDirectory(path);
+        Assert.True(await _svc.CheckStartAsync("web", LxcService.BeforeMounts, null));
+        Assert.False(File.Exists(RefusalPath));
+    }
+
+    [Fact]
+    public async Task The_check_after_the_mounts_compares_what_the_container_sees()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        Managed("web");
+        var path = Share("photos");
+        // This process stands for the container: it sees the expected folder at its own path only.
+        await _svc.AddFolderAsync("web", Folder("photos", target: path));
+        Assert.True(await _svc.CheckStartAsync("web", LxcService.AfterMounts, Environment.ProcessId));
+
+        await _svc.RemoveFolderAsync("web", path);
+        Directory.CreateDirectory(_dir + "/elsewhere");
+        await _svc.AddFolderAsync("web", Folder("photos", target: _dir + "/elsewhere"));
+        Assert.True(await _svc.CheckStartAsync("web", LxcService.BeforeMounts, null));
+        Assert.False(await _svc.CheckStartAsync("web", LxcService.AfterMounts, Environment.ProcessId));
+        Assert.Contains(path, File.ReadAllText(RefusalPath));
+    }
+
+    [Theory]
+    [InlineData("web", "start-host", null)]
+    [InlineData("web", "unknown", 1)]
+    [InlineData("missing", "pre-start", null)]
+    [InlineData("../web", "pre-start", null)]
+    public async Task A_check_that_cannot_be_made_refuses_the_start(string name, string phase, int? pid)
+    {
+        Managed("web");
+        Assert.False(await _svc.CheckStartAsync(name, phase, pid));
+    }
+
+    [Fact]
+    public async Task A_start_refused_by_the_check_tells_why()
+    {
+        Managed("web");
+        _run.Handler = c =>
+        {
+            if (c.File == "systemctl" && c.Args[0] == "start")
+            {
+                Directory.CreateDirectory(_dir + "/run");
+                File.WriteAllText(RefusalPath, "the reason");
+            }
+            return Handle(c);
+        };
+        var e = await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        Assert.Equal("the reason", e.Message);
+
+        // An old reason is not given for a later failure.
+        _run.Handler = Handle;
+        e = await Assert.ThrowsAsync<OperationException>(() => _svc.ActionAsync("web", "start"));
+        Assert.NotEqual("the reason", e.Message);
+    }
+
     [Theory]
     [InlineData("../etc", "/mnt/data")]
     [InlineData("/etc", "/mnt/data")]
@@ -348,6 +446,8 @@ public class LxcServiceTests : IDisposable
             ["Lxc:SubGid"] = SubGid,
             ["Lxc:UnitDir"] = _dir + "/units",
             ["Lxc:CacheDir"] = _dir + "/image-cache",
+            ["Lxc:RunDir"] = _dir + "/run",
+            ["Lxc:CheckCommand"] = "/opt/Nas.Agent lxc-check",
             ["Backup:MountInfo"] = _dir + "/mountinfo",
             ["Vm:NetDir"] = _dir + "/net",
             ["Backup:Roots:0"] = _dir + "/mnt",
