@@ -1,0 +1,47 @@
+@* Exporting a container to an archive, in a folder of the NAS. The export then goes on in the background. *@
+@inject LxcOperations Ops
+@inject NasPaths Paths
+
+<MudDialog>
+    <DialogContent>
+        @if (error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
+        }
+        <NasPathField Value="@folder" ValueChanged="@((string v) => { folder = v; error = null; })" Label="@L["Destination folder"]" Remotes="true" Disabled="busy" />
+        @if (Running)
+        {
+            <MudText Typo="Typo.body2" Class="mt-3">@L["The container is shut down during the export, then started again."]</MudText>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || folder.Length == 0)">@(busy ? L["In progress…"] : L["Export"])</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter, EditorRequired] public string Container { get; set; } = "";
+    [Parameter] public bool Running { get; set; }
+
+    string folder = "";
+    string? error;
+    bool busy;
+
+    async Task Save()
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            var pick = await Paths.LocateFolderAsync(folder, remotes: true);
+            await Ops.ExportAsync(Container, new ExportLxcRequest(pick.Location, pick.Path));
+            Dialog.Close(DialogResult.Ok(true));
+            return;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { error = L["Agent unreachable."]; }
+        busy = false;
+    }
+}

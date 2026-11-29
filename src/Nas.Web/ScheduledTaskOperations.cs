@@ -19,6 +19,7 @@ public class ScheduledTaskOperations(ScheduledTaskCoordinator coordinator, Sched
             task.Targets = "";
         }
         else (task.Script, task.RunAs) = ("", "");
+        task.Destination = task.Type == ScheduledTaskType.LxcExport ? NasPaths.Normalize(task.Destination) : "";
         if (ScheduledTaskCoordinator.Validate(task) is { } e) throw new AgentException(e);
 
         var isNew = task.Id == 0;

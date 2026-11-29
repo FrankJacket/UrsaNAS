@@ -54,6 +54,7 @@ public sealed partial class LxcService
         await _configGate.WaitAsync();
         try
         {
+            EnsureNotBusy(name);
             await RequireAsync(name, CancellationToken.None);
             if (ReadConfig(name).Dataset is not { } ds || !IsOwnDataset(ds, name))
                 throw new OperationException(Msg.F("Snapshots are only available for a container in its own ZFS dataset."));

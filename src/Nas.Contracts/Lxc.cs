@@ -17,7 +17,7 @@ public sealed record LxcStatus(LxcHostState State, string? Version, IReadOnlyLis
 /// <param name="Distribution">As the container's files tell it, "debian trixie" for example; null when unknown. Given by the list only.</param>
 /// <param name="Autostart">Started when the NAS starts. Given by the list only.</param>
 public sealed record LxcContainer(string Name, string State, bool Privileged, string? Bridge, IReadOnlyList<string> Addresses, string RootFs, string? Dataset,
-    string? Distribution = null, bool Autostart = false);
+    string? Distribution = null, bool Autostart = false, bool Managed = false);
 
 /// <summary>What a running container uses.</summary>
 /// <param name="CpuMicroseconds">Processor time used since it started: the percentage comes from two of these.</param>
@@ -66,8 +66,75 @@ public sealed record LxcFolder(string Path, string Target, bool ReadOnly, string
 /// <param name="Target">Where it appears in the container.</param>
 public sealed record AddLxcFolderRequest(string Place, string Path, string Target, bool ReadOnly);
 
+/// <summary>Where to write the archive of a container.</summary>
+/// <param name="Place">A share, or the path of a mounted drive or remote storage.</param>
+/// <param name="Path">The folder inside it; empty for the whole share or drive.</param>
+/// <param name="JobId">For a scheduled export: the identifier its result is asked by, chosen by the caller (32 hexadecimal digits).</param>
+/// <param name="Tag">For a scheduled export: the mark of the task, part of the name of the archive.</param>
+/// <param name="Keep">For a scheduled export: how many archives of this container and this mark stay in the folder.</param>
+public sealed record ExportLxcRequest(string Place, string Path, string? JobId = null, string? Tag = null, int Keep = 0);
+
+/// <summary>
+/// The container to make from an archive. <c>File</c> is in the folder given by <c>Place</c> and <c>Path</c>. Network and storage
+/// are as in <see cref="CreateLxcRequest"/>.
+/// </summary>
+/// <param name="TrustPrivileged">The user accepted that the archive holds a privileged container.</param>
+public sealed record RestoreLxcRequest(string Place, string Path, string File, string Name, string? Bridge = null, string? StorageDir = null,
+    string? Pool = null, bool TrustPrivileged = false);
+
+/// <summary>An archive found in a folder, as its own sheet describes it.</summary>
+/// <param name="Bytes">Size of the archive.</param>
+/// <param name="Bridge">Network of the exported container; null when it had no network card.</param>
+/// <param name="SizeBytes">Space the files used when they were exported.</param>
+/// <param name="Folders">NAS folders the exported container had: their content is not in the archive.</param>
+/// <param name="Problem">Why it cannot be restored, if so.</param>
+public sealed record LxcArchive(string File, long Bytes, string Name, DateTimeOffset Created, bool Privileged, string? Bridge, long SizeBytes,
+    string? Distribution, IReadOnlyList<string> Folders, string? Problem);
+
+/// <summary>The export or restore in progress, or the last one until it is dismissed. One runs at a time.</summary>
+/// <param name="Name">The container.</param>
+/// <param name="Percent">Null when it cannot be told.</param>
+/// <param name="File">Full path of the archive.</param>
+/// <param name="Warning">After an export, why the container that was running could not be started again; after a failed restore, what could not be removed.</param>
+public sealed record LxcJob(string Id, LxcJobKind Kind, string Name, LxcJobState State, LxcJobStep Step, int? Percent, string File,
+    string? Error, string? Warning, IReadOnlyList<string>? Deleted = null, string? RetentionError = null);
+
+public enum LxcJobKind { Export, Restore }
+public enum LxcJobState { Running, Done, Failed, Cancelled }
+public enum LxcJobStep { Preparing, ShuttingDown, Archiving, Extracting, Checking, Restarting }
+
 public static class LxcRules
 {
+    /// <summary>End of the name of every archive of a container.</summary>
+    public const string ArchiveExtension = ".lxc.tar.zst";
+
+    static string? ValidatePlace(string? place, string? path) =>
+        string.IsNullOrEmpty(place) || path is null || path.Contains('\\') || path.Any(char.IsControl)
+        || (path.Length > 0 && path.Split('/').Any(p => p is "" or "." or ".."))
+            ? Msg.F("Choose a folder.") : null;
+
+    /// <summary>How many archives a scheduled export keeps for each container: at most, and when nothing is said.</summary>
+    public const int MaxKeptArchives = 1000, DefaultKeptArchives = 3;
+
+    static readonly Regex JobIdPattern = new("^[0-9a-f]{32}\\z", RegexOptions.CultureInvariant);
+    static readonly Regex TagPattern = new("^[a-z0-9]{1,16}\\z", RegexOptions.CultureInvariant);
+
+    public static string? ValidateExport(ExportLxcRequest r) =>
+        ValidatePlace(r.Place, r.Path)
+        ?? (r is { JobId: null, Tag: null, Keep: 0 }
+            || r.JobId is not null && JobIdPattern.IsMatch(r.JobId) && r.Tag is not null && TagPattern.IsMatch(r.Tag) && r.Keep is >= 1 and <= MaxKeptArchives
+                ? null : Msg.F("Unknown setting."));
+
+    public static bool IsArchiveFile(string? file) =>
+        file is { Length: <= 255 } && file.EndsWith(ArchiveExtension, StringComparison.Ordinal) && file.Length > ArchiveExtension.Length
+        && file[0] != '.' && !file.Contains('/') && !file.Contains('\\') && !file.Any(char.IsControl);
+
+    public static string? ValidateRestore(RestoreLxcRequest r) =>
+        ValidatePlace(r.Place, r.Path)
+        ?? (IsArchiveFile(r.File) ? null : Msg.F("Choose an archive."))
+        // The new container is checked as a new one; the image comes from the archive.
+        ?? ValidateCreate(new CreateLxcRequest(r.Name, "archive", "archive", false, r.Bridge, r.StorageDir, r.Pool));
+
     public const int MinMemoryMb = 64, MaxMemoryMb = 4 * 1024 * 1024, MaxCpus = 512, MaxSizeGb = 1024 * 1024;
 
     /// <summary>The private network of the LXC package: NAT, with its own DHCP and DNS.</summary>

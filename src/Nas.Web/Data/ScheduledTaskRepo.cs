@@ -6,7 +6,7 @@ namespace Nas.Web.Data;
 
 public static class ScheduledTaskType
 {
-    public const string Snapshot = "snapshot", Scrub = "scrub", Script = "script", Trim = "trim", SelfTest = "selftest";
+    public const string Snapshot = "snapshot", Scrub = "scrub", Script = "script", Trim = "trim", SelfTest = "selftest", LxcExport = "lxcexport";
 }
 
 public static class TaskRunStatus
@@ -20,12 +20,12 @@ public sealed class ScheduledTaskRow
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public string Type { get; set; } = ScheduledTaskType.Snapshot;
-    /// <summary>One target per line: datasets (snapshots), pools (scrub, TRIM) or disk serial numbers (self-tests).</summary>
+    /// <summary>One target per line: datasets (snapshots), pools (scrub, TRIM), disk serial numbers (self-tests) or containers (exports).</summary>
     public string Targets { get; set; } = "";
-    /// <summary>Snapshots: how many to keep for each dataset.</summary>
+    /// <summary>How many to keep: snapshots for each dataset, or archives for each container.</summary>
     public int Keep { get; set; } = 14;
     /// <summary>
-    /// Mark specific to the task, included in the names of its snapshots: retention only deletes those.
+    /// Mark specific to the task, included in the names of its snapshots or archives: retention only deletes those.
     /// Random rather than the identifier, which starts again at 1 after a reinstallation.
     /// </summary>
     public string SnapshotTag { get; set; } = "";
@@ -36,6 +36,8 @@ public sealed class ScheduledTaskRow
     public int TimeoutMinutes { get; set; } = ScriptRules.DefaultTimeoutMinutes;
     /// <summary>Self-tests: short or long (<see cref="SelfTestType"/>).</summary>
     public string TestType { get; set; } = SelfTestType.Short;
+    /// <summary>Container exports: the complete path of the folder the archives are written to.</summary>
+    public string Destination { get; set; } = "";
     /// <summary>JSON of <see cref="ScheduleRule"/>.</summary>
     public string Schedule { get; set; } = JsonSerializer.Serialize(new ScheduleRule());
     /// <summary>Run once on return after missed occurrences.</summary>
@@ -71,7 +73,7 @@ public sealed class ScheduledRunRow
     public string? Details { get; set; }
     /// <summary>
     /// Operation that goes on after being started, one line per target still awaited: a scrubbed pool, “trim:pool”,
-    /// “smart:serial”, or the single “script:id”.
+    /// “smart:serial”, the single “script:id”, or “lxc:container” (“lxc:container:id” for the one being exported).
     /// </summary>
     public string Pending { get; set; } = "";
     /// <summary>Results already known while waiting: they count in the final result.</summary>
@@ -85,7 +87,7 @@ public sealed record TaskHealth(int TaskId, string Name, bool Enabled, string? L
 
 public class ScheduledTaskRepo(Db db)
 {
-    const string TaskColumns = "Id,Name,Type,Targets,Keep,SnapshotTag,Schedule,CatchUp,Enabled,CreatedUtc,NextRunUtc,Script,RunAs,TimeoutMinutes,TestType";
+    const string TaskColumns = "Id,Name,Type,Targets,Keep,SnapshotTag,Schedule,CatchUp,Enabled,CreatedUtc,NextRunUtc,Script,RunAs,TimeoutMinutes,TestType,Destination";
     public const int KeptRuns = 50;
 
     public async Task<List<ScheduledTaskRow>> GetTasksAsync()
@@ -106,13 +108,13 @@ public class ScheduledTaskRepo(Db db)
         using var c = db.Open();
         if (t.Id == 0)
             return await c.ExecuteScalarAsync<int>("""
-                INSERT INTO ScheduledTasks(Name,Type,Targets,Keep,SnapshotTag,Schedule,CatchUp,Enabled,CreatedUtc,NextRunUtc,Script,RunAs,TimeoutMinutes,TestType)
-                VALUES(@Name,@Type,@Targets,@Keep,@SnapshotTag,@Schedule,@CatchUp,@Enabled,@CreatedUtc,@NextRunUtc,@Script,@RunAs,@TimeoutMinutes,@TestType);
+                INSERT INTO ScheduledTasks(Name,Type,Targets,Keep,SnapshotTag,Schedule,CatchUp,Enabled,CreatedUtc,NextRunUtc,Script,RunAs,TimeoutMinutes,TestType,Destination)
+                VALUES(@Name,@Type,@Targets,@Keep,@SnapshotTag,@Schedule,@CatchUp,@Enabled,@CreatedUtc,@NextRunUtc,@Script,@RunAs,@TimeoutMinutes,@TestType,@Destination);
                 SELECT last_insert_rowid();
                 """, t);
         await c.ExecuteAsync("""
             UPDATE ScheduledTasks SET Name=@Name,Type=@Type,Targets=@Targets,Keep=@Keep,Schedule=@Schedule,CatchUp=@CatchUp,Enabled=@Enabled,NextRunUtc=@NextRunUtc,
-              Script=@Script,RunAs=@RunAs,TimeoutMinutes=@TimeoutMinutes,TestType=@TestType WHERE Id=@Id
+              Script=@Script,RunAs=@RunAs,TimeoutMinutes=@TimeoutMinutes,TestType=@TestType,Destination=@Destination WHERE Id=@Id
             """, t);
         return t.Id;
     }

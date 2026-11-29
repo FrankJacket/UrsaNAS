@@ -33,11 +33,12 @@ public class NasPaths(IDialogService dialogs, AgentClient agent, Repo repo, Loc 
         return found.Place is null ? null : new FolderPick(found.Place, path == found.Root ? "" : path[(found.Root.Length + 1)..]);
     }
 
-    /// <summary>Opens the folder window; returns the real path of the chosen folder, or null if the user cancels.</summary>
-    public async Task<string?> PickAsync(bool remotes = false)
+    /// <summary>Opens the folder window; returns the real path of what was chosen, or null if the user cancels.</summary>
+    /// <param name="fileExtension">To choose a file whose name ends this way, instead of a folder.</param>
+    public async Task<string?> PickAsync(bool remotes = false, string? fileExtension = null)
     {
-        var parameters = new DialogParameters<NasDirectoryDialog> { { x => x.IncludeRemote, remotes } };
-        var dialog = await dialogs.ShowAsync<NasDirectoryDialog>(L["Choose a folder"], parameters,
+        var parameters = new DialogParameters<NasDirectoryDialog> { { x => x.IncludeRemote, remotes }, { x => x.FileExtension, fileExtension } };
+        var dialog = await dialogs.ShowAsync<NasDirectoryDialog>(fileExtension is null ? L["Choose a folder"] : L["Choose a file"], parameters,
             new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true, CloseButton = true, BackdropClick = false });
         return await dialog.Result is { Canceled: false, Data: string path } ? path : null;
     }
@@ -49,8 +50,24 @@ public class NasPaths(IDialogService dialogs, AgentClient agent, Repo repo, Loc 
         if (!(await agent.GetPathInfoAsync(path)).Exists) throw new AgentException(Msg.F("“{0}” does not exist on the NAS.", path));
     }
 
-    /// <summary>An existing folder of a share or of a mounted drive (remote storage excluded), as a container receives it.</summary>
-    public async Task<FolderPick> LocateFolderAsync(string path)
+    /// <summary>
+    /// A container archive in a share, on a mounted drive or on mounted remote storage: where its folder is, and its name.
+    /// </summary>
+    public async Task<(FolderPick Folder, string File)> LocateArchiveAsync(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        var file = path[(slash + 1)..];
+        if (!path.StartsWith('/') || slash == 0 || !LxcRules.IsArchiveFile(file))
+            throw new AgentException(Msg.F("Choose the complete path of a container archive (a file ending in {0}).", LxcRules.ArchiveExtension));
+        return (await LocateFolderAsync(path[..slash], remotes: true), file);
+    }
+
+    /// <summary>An existing folder of a share or of a mounted drive, as a container receives it.</summary>
+    /// <param name="remotes">Also accepts mounted remote storage.</param>
+    public Task<FolderPick> LocateFolderAsync(string path, bool remotes = false) => LocateFolderAsync(agent, repo, path, remotes);
+
+    /// <summary>The same, for what has no window: scheduled tasks.</summary>
+    public static async Task<FolderPick> LocateFolderAsync(AgentClient agent, Repo repo, string path, bool remotes)
     {
         if (!path.StartsWith('/') || path.Split('/').Skip(1).Any(p => p is "" or "." or ".."))
             throw new AgentException(Msg.F("The folder “{0}” does not exist.", path));
@@ -64,6 +81,7 @@ public class NasPaths(IDialogService dialogs, AgentClient agent, Repo repo, Loc 
             catch (AgentException) { } // a share Samba no longer knows
         }
         places.AddRange((await agent.GetBackupTargetsAsync()).Where(t => !t.Remote).Select(t => (t.Dir, t.Dir)));
+        if (remotes) places.AddRange((await agent.GetRemotesAsync()).Where(r => r.Mounted).Select(r => (r.MountPoint, r.MountPoint)));
         return Locate(path, places) ?? throw new AgentException(Msg.F("“{0}” is not in a share or on a mounted drive.", path));
     }
 }

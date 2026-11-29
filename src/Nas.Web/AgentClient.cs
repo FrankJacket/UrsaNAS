@@ -392,6 +392,37 @@ public class AgentClient(HttpClient http)
     public async Task DeleteLxcSnapshotAsync(string name, string snapshot, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.DeleteAsync($"{LxcSnapshotUrl(name)}/{Uri.EscapeDataString(snapshot)}", ct), ct);
 
+    public async Task ExportLxcAsync(string name, ExportLxcRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/export", req, ct), ct);
+
+    public async Task<LxcArchive> GetLxcArchiveAsync(string place, string path, string file, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync(
+            $"lxc/archive?place={Uri.EscapeDataString(place)}&path={Uri.EscapeDataString(path)}&file={Uri.EscapeDataString(file)}", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<LxcArchive>(ct) ?? throw new AgentException(Msg.F("Choose an archive."));
+    }
+
+    public async Task RestoreLxcAsync(RestoreLxcRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("lxc/restore", req, ct), ct);
+
+    public Task<IReadOnlyList<LxcJob>> GetLxcJobsAsync(CancellationToken ct = default) => GetListAsync<LxcJob>("lxc/jobs", ct);
+
+    /// <summary>Null when the agent no longer knows it: its jobs live in its memory.</summary>
+    public async Task<LxcJob?> GetLxcJobAsync(string id, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync($"lxc/jobs/{Uri.EscapeDataString(id)}", ct);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<LxcJob>(ct);
+    }
+
+    public async Task CancelLxcJobAsync(string id, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsync($"lxc/jobs/{Uri.EscapeDataString(id)}/cancel", null, ct), ct);
+
+    public async Task DismissLxcJobAsync(string id, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"lxc/jobs/{Uri.EscapeDataString(id)}", ct), ct);
+
     public async Task CreateLxcAsync(CreateLxcRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("lxc/containers", req, ct), ct);
 

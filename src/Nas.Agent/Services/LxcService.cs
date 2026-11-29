@@ -196,7 +196,8 @@ public static class LxcParser
 /// lxc@ systemd unit of the LXC package, so that it keeps running when the agent restarts (an update, for example).
 /// The configuration of every container is in <c>Lxc:Path</c>; its files can be elsewhere (mounted disk or ZFS dataset).
 /// </summary>
-public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg, AclService acl)
+public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupService backup, ILxcImageSource images, IConfiguration cfg, AclService acl,
+    ILxcArchiver archiver)
 {
     /// <summary>First host user ID given to the root of unprivileged containers. They all share this range.</summary>
     public const int IdBase = 1_000_000;
@@ -246,7 +247,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
             }
             var c = ReadConfig(name);
             list.Add(new LxcContainer(name, state, c.Privileged, Bridge(c), addresses, c.RootFs, c.Dataset,
-                Distribution(c.RootFs), await AutostartAsync(name, c, ct)));
+                Distribution(c.RootFs), await AutostartAsync(name, c, ct), c.Managed));
         }
         return list;
     }
@@ -310,6 +311,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     async Task SaveSettingsCoreAsync(string name, LxcSettings s)
     {
         var ct = CancellationToken.None; // saving is not abandoned halfway
+        EnsureNotBusy(name);
         await RequireAsync(name, ct);
         var c = ReadConfig(name);
         if (!c.Managed) throw new OperationException(Msg.F("UrsaNAS did not create the container “{0}”: its settings are not changed here.", name));
@@ -468,17 +470,31 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
             case "start":
                 // Not while its files are being restored or its configuration rewritten.
                 await _configGate.WaitAsync(ct);
-                try { await StartAsync(name, ct); }
+                try
+                {
+                    EnsureNotBusy(name);
+                    await StartAsync(name, ct);
+                }
                 finally { _configGate.Release(); }
                 break;
             // --nokill: a container that does not stop in time is left running, so that "Power off" stays the user's choice.
-            case "shutdown": await Ok("lxc-stop", ["-n", name, "-t", "60", "--nokill"], "Shutting the container down", ct); break;
-            case "stop": await Ok("lxc-stop", ["-n", name, "-k"], "Powering the container off", ct); break;
+            case "shutdown":
+                EnsureNotBusy(name);
+                await Ok("lxc-stop", ["-n", name, "-t", "60", "--nokill"], "Shutting the container down", ct);
+                break;
+            case "stop":
+                EnsureNotBusy(name);
+                await Ok("lxc-stop", ["-n", name, "-k"], "Powering the container off", ct);
+                break;
             case "remove":
                 await Gated(async () =>
                 {
                     await _configGate.WaitAsync();
-                    try { await RemoveAsync(name); }
+                    try
+                    {
+                        EnsureNotBusy(name);
+                        await RemoveAsync(name);
+                    }
                     finally { _configGate.Release(); }
                 });
                 break;
@@ -547,7 +563,37 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     {
         if (!HostPlatform.IsOfficial(cfg)) throw new OperationException(Msg.F("Containers are not supported on this processor architecture."));
         if (LxcRules.ValidateCreate(r) is { } e) throw new OperationException(e);
-        await Gated(() => CreateCoreAsync(r));
+        await Gated(async () =>
+        {
+            // A restore and a creation never make the same container.
+            await _configGate.WaitAsync();
+            try
+            {
+                EnsureNotBusy(r.Name);
+                _creating = r.Name;
+            }
+            finally { _configGate.Release(); }
+            try { await CreateCoreAsync(r); }
+            finally { _creating = null; }
+        });
+    }
+
+    static string LinkFor(string? bridge, LxcStatus status)
+    {
+        if (string.IsNullOrEmpty(bridge))
+            return status.Nat ? LxcRules.NatBridge : throw new OperationException(Msg.F("The private LXC network (lxcbr0) is not running on the NAS."));
+        return status.Bridges.Contains(bridge) ? bridge : throw new OperationException(Msg.F("The network bridge “{0}” does not exist.", bridge));
+    }
+
+    /// <summary>The new folder of a container on a mounted disk.</summary>
+    string DiskFolderFor(string storageDir, string name)
+    {
+        var disk = backup.ValidateTarget(storageDir);
+        var fs = backup.ListTargets().FirstOrDefault(t => t.Dir == disk)?.FileSystem;
+        if (fs is not null && !LxcRules.FileSystems.Contains(fs))
+            throw new OperationException(Msg.F("A container needs a Linux file system (ext4, XFS or Btrfs); this disk is {0}.", fs));
+        var folder = disk.TrimEnd('/') + "/" + Folder + "/" + name;
+        return Directory.Exists(folder) ? throw new OperationException(Msg.F("The folder “{0}” already exists.", folder)) : folder;
     }
 
     async Task CreateCoreAsync(CreateLxcRequest r)
@@ -559,17 +605,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
         if ((await NamesAsync(ct)).Contains(r.Name) || Directory.Exists(Path.Combine(LxcPath, r.Name)))
             throw new OperationException(Msg.F("A container named “{0}” already exists.", r.Name));
 
-        string link;
-        if (string.IsNullOrEmpty(r.Bridge))
-        {
-            if (!status.Nat) throw new OperationException(Msg.F("The private LXC network (lxcbr0) is not running on the NAS."));
-            link = LxcRules.NatBridge;
-        }
-        else
-        {
-            if (!status.Bridges.Contains(r.Bridge)) throw new OperationException(Msg.F("The network bridge “{0}” does not exist.", r.Bridge));
-            link = r.Bridge;
-        }
+        var link = LinkFor(r.Bridge, status);
         if (!r.Privileged) ReserveIdRange();
 
         string? dataset = null, rootfs = null, ownFolder = null;
@@ -584,12 +620,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
             }
             else if (!string.IsNullOrEmpty(r.StorageDir))
             {
-                var disk = backup.ValidateTarget(r.StorageDir);
-                var fs = backup.ListTargets().FirstOrDefault(t => t.Dir == disk)?.FileSystem;
-                if (fs is not null && !LxcRules.FileSystems.Contains(fs))
-                    throw new OperationException(Msg.F("A container needs a Linux file system (ext4, XFS or Btrfs); this disk is {0}.", fs));
-                var folder = disk.TrimEnd('/') + "/" + Folder + "/" + r.Name;
-                if (Directory.Exists(folder)) throw new OperationException(Msg.F("The folder “{0}” already exists.", folder));
+                var folder = DiskFolderFor(r.StorageDir, r.Name);
                 ownFolder = folder;
                 rootfs = folder + "/rootfs";
                 await PrepareFoldersAsync(rootfs, r.Privileged, ct);

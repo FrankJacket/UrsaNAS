@@ -11,7 +11,8 @@ public enum ScrubState { Running, Succeeded, Errors, Cancelled, Superseded }
 public enum TrimOutcome { Running, Completed, Cancelled, Unknown }
 
 /// <summary>
-/// Runs scheduled tasks: starts those that are due, follows scrubs, TRIMs, self-tests and scripts until they end and records each result.
+/// Runs scheduled tasks: starts those that are due, follows scrubs, TRIMs, self-tests, scripts and container exports until they end
+/// and records each result.
 /// No dependency on the signed-in user (the scheduler uses it too): the actor is passed as a parameter.
 /// </summary>
 public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTaskRepo tasks, AlertService alerts)
@@ -23,11 +24,12 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
     const string TrimInProgress = "TRIM in progress.";
     const string SelfTestInProgress = "Self-test in progress.";
     const string ScriptInProgress = "Script in progress.";
+    const string ExportInProgress = "Export in progress.";
     /// <summary>
     /// Prefixes of <see cref="ScheduledRunRow.Pending"/>: one script, or one line per pool being trimmed or disk being tested.
     /// A line without a prefix is a pool being scrubbed (a pool name never contains “:”).
     /// </summary>
-    public const string ScriptPrefix = "script:", TrimPrefix = "trim:", SelfTestPrefix = "smart:";
+    public const string ScriptPrefix = "script:", TrimPrefix = "trim:", SelfTestPrefix = "smart:", LxcPrefix = "lxc:";
 
     // Static: the interface and the scheduler must not start the same task at the same time.
     static readonly SemaphoreSlim Gate = new(1, 1);
@@ -37,7 +39,8 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
         if (t.Name.Trim().Length is 0 or > 100) return Msg.F("Enter a name (100 characters at most).");
         if (t.Type == ScheduledTaskType.Script)
             return ScriptRules.Validate(t.Script, t.RunAs, t.TimeoutMinutes) ?? t.Rule().Validate();
-        if (t.Type is not (ScheduledTaskType.Snapshot or ScheduledTaskType.Scrub or ScheduledTaskType.Trim or ScheduledTaskType.SelfTest))
+        if (t.Type is not (ScheduledTaskType.Snapshot or ScheduledTaskType.Scrub or ScheduledTaskType.Trim or ScheduledTaskType.SelfTest
+            or ScheduledTaskType.LxcExport))
             return Msg.F("Unknown task type.");
         var targets = t.TargetList();
         if (targets.Length == 0)
@@ -45,12 +48,19 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
             {
                 ScheduledTaskType.Snapshot => Msg.F("Choose at least one dataset."),
                 ScheduledTaskType.SelfTest => Msg.F("Choose at least one disk."),
+                ScheduledTaskType.LxcExport => Msg.F("Choose at least one container."),
                 _ => Msg.F("Choose at least one pool."),
             };
         if (t.Type == ScheduledTaskType.SelfTest)
         {
             if (targets.Any(s => s.Length > 100 || s.Any(char.IsControl))) return Msg.F("Invalid disk serial number.");
             if (t.TestType is not (SelfTestType.Short or SelfTestType.Long)) return Msg.F("Unknown self-test type.");
+        }
+        else if (t.Type == ScheduledTaskType.LxcExport)
+        {
+            if (targets.Select(LxcRules.ValidateName).FirstOrDefault(e => e is not null) is { } name) return name;
+            if (!t.Destination.StartsWith('/') || t.Destination.Any(char.IsControl)) return Msg.F("Choose a folder.");
+            if (t.Keep is < 1 or > LxcRules.MaxKeptArchives) return Msg.F("Keep between 1 and 1000 archives.");
         }
         else
             foreach (var target in targets)
@@ -105,15 +115,19 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
         finally { Gate.Release(); }
     }
 
-    /// <summary>Asks the agent to stop the running script; the result is recorded on the next scheduler pass.</summary>
+    /// <summary>
+    /// Asks the agent to stop the running script, or the container export in progress and those still to come; the result is
+    /// recorded on the next scheduler pass.
+    /// </summary>
     public async Task StopAsync(int taskId, string actor, CancellationToken ct = default)
     {
         await Gate.WaitAsync(ct);
         try
         {
-            var run = (await tasks.GetOpenRunsAsync()).FirstOrDefault(r => r.TaskId == taskId && ScriptId(r) is not null)
-                ?? throw new AgentException(Msg.F("No script is running for this task."));
-            await agent.CancelScriptAsync(ScriptId(run)!, ct);
+            var run = (await tasks.GetOpenRunsAsync()).FirstOrDefault(r => r.TaskId == taskId && (ScriptId(r) is not null || IsExport(r)))
+                ?? throw new AgentException(Msg.F("Nothing that can be stopped is running for this task."));
+            if (ScriptId(run) is { } script) await agent.CancelScriptAsync(script, ct);
+            else await StopExportsAsync(run, ct);
             await repo.AuditAsync(actor, "Scheduled task stopped manually", run.TaskName);
         }
         finally { Gate.Release(); }
@@ -129,6 +143,8 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
             // Without follow-up, a script would keep running with no way to stop it or see its result.
             if (t.Type == ScheduledTaskType.Script && await tasks.IsRunningAsync(taskId))
                 throw new AgentException(Msg.F("A script is running: stop it before deleting the task."));
+            if (t.Type == ScheduledTaskType.LxcExport && await tasks.IsRunningAsync(taskId))
+                throw new AgentException(Msg.F("An export is running: stop it before deleting the task."));
             await tasks.DeleteTaskAsync(taskId);
             return t.Name;
         }
@@ -149,6 +165,7 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
             else if (t.Type == ScheduledTaskType.Trim) await StartTrimsAsync(t, run, lines, ct);
             else if (t.Type == ScheduledTaskType.SelfTest) await StartSelfTestsAsync(t, run, lines, ct);
             else if (t.Type == ScheduledTaskType.Script) await StartScriptAsync(t, run, ct);
+            else if (t.Type == ScheduledTaskType.LxcExport) await StartExportsAsync(t, run, lines, ct);
             else Fail(run, lines, Msg.F("Unknown task type."));
         }
         catch (AgentException e) { Fail(run, lines, e.Message); }
@@ -158,7 +175,8 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
         if (run.Pending.Length > 0)
         {
             // An error already met while starting remains the message.
-            run.Message ??= t.Type == ScheduledTaskType.Trim ? TrimInProgress : t.Type == ScheduledTaskType.SelfTest ? SelfTestInProgress : InProgress;
+            run.Message ??= t.Type == ScheduledTaskType.Trim ? TrimInProgress : t.Type == ScheduledTaskType.SelfTest ? SelfTestInProgress
+                : t.Type == ScheduledTaskType.LxcExport ? ExportInProgress : InProgress;
             await tasks.UpdateRunAsync(run);
         }
         else await FinishAsync(run);
@@ -381,6 +399,7 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
         await SyncScriptsAsync(open.Where(r => ScriptId(r) is not null).ToList(), ct);
         await SyncTrimsAsync(open.Where(r => r.Pending.StartsWith(TrimPrefix, StringComparison.Ordinal)).ToList(), ct);
         await SyncSelfTestsAsync(open.Where(r => r.Pending.StartsWith(SelfTestPrefix, StringComparison.Ordinal)).ToList(), ct);
+        await SyncExportsAsync(open.Where(IsExport).ToList(), ct);
         await SyncScrubsAsync(open.Where(r => !r.Pending.Contains(':')).ToList(), ct);
     }
 
@@ -529,6 +548,167 @@ public class ScheduledTaskCoordinator(AgentClient agent, Repo repo, ScheduledTas
         else
         {
             run.Message ??= run.HasCancel ? "Cancelled." : run.HasInterrupt ? "Interrupted." : success;
+            await FinishAsync(run);
+        }
+    }
+
+    // ---- Container exports
+    // The agent runs one export or restore at a time: the containers of a task are exported one after the other, and the task
+    // waits while another export or a restore is running. The first line of Pending is the container being dealt with.
+
+    static bool IsExport(ScheduledRunRow run) => run.Pending.StartsWith(LxcPrefix, StringComparison.Ordinal);
+
+    static List<string> PendingLines(ScheduledRunRow run) => run.Pending.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    /// <summary>A line of Pending: the container, and the identifier of its export once it has been asked for.</summary>
+    static (string Name, string? Id) ReadExportLine(string line)
+    {
+        var parts = line[LxcPrefix.Length..].Split(':', 2);
+        return (parts[0], parts.Length > 1 ? parts[1] : null);
+    }
+
+    async Task StartExportsAsync(ScheduledTaskRow t, ScheduledRunRow run, List<string> lines, CancellationToken ct)
+    {
+        run.Pending = string.Join('\n', t.TargetList().Select(name => LxcPrefix + name));
+        await tasks.UpdateRunAsync(run);
+        await StartNextExportAsync(t, run, lines, ct);
+    }
+
+    /// <summary>Asks for the export of the first container still to be done; those that cannot be started are recorded as failed.</summary>
+    async Task StartNextExportAsync(ScheduledTaskRow t, ScheduledRunRow run, List<string> lines, CancellationToken ct)
+    {
+        while (PendingLines(run) is { Count: > 0 } pending)
+        {
+            if (await IsAgentBusyAsync(ct)) return; // we will try again
+            var name = ReadExportLine(pending[0]).Name;
+            FolderPick folder;
+            try { folder = await NasPaths.LocateFolderAsync(agent, repo, t.Destination, remotes: true); }
+            catch (AgentException e)
+            {
+                // Without its folder, no container of the task can be exported.
+                foreach (var line in pending) Fail(run, lines, Msg.F("Container {0}: {1}", ReadExportLine(line).Name, e.Message));
+                run.Pending = "";
+                return;
+            }
+            var id = Guid.NewGuid().ToString("N");
+            // Saved before the call: a web interface stopped at that moment will find the export again.
+            run.Pending = string.Join('\n', pending.Skip(1).Prepend(LxcPrefix + name + ":" + id));
+            run.Details = lines.Count == 0 ? null : string.Join('\n', lines);
+            await tasks.UpdateRunAsync(run);
+            try
+            {
+                await agent.ExportLxcAsync(name, new ExportLxcRequest(folder.Location, folder.Path, id, t.SnapshotTag, t.Keep), ct);
+                return;
+            }
+            catch (AgentException e)
+            {
+                // Another export or restore may have started in between: this container waits for its turn.
+                if (await IsAgentBusyAsync(ct))
+                {
+                    run.Pending = string.Join('\n', pending);
+                    return;
+                }
+                Fail(run, lines, Msg.F("Container {0}: {1}", name, e.Message));
+                run.Pending = string.Join('\n', pending.Skip(1));
+            }
+        }
+    }
+
+    async Task<bool> IsAgentBusyAsync(CancellationToken ct) => (await agent.GetLxcJobsAsync(ct)).Any(j => j.State == LxcJobState.Running);
+
+    async Task SyncExportsAsync(List<ScheduledRunRow> open, CancellationToken ct)
+    {
+        foreach (var run in open)
+        {
+            try { await SyncExportAsync(run, ct); }
+            catch (AgentException) { } // unknown state: we will try again
+        }
+    }
+
+    async Task SyncExportAsync(ScheduledRunRow run, CancellationToken ct)
+    {
+        var pending = PendingLines(run);
+        var lines = run.Details is null ? new List<string>() : run.Details.Split('\n').ToList();
+        var before = (run.Pending, lines.Count);
+        if (run.Message == ExportInProgress) run.Message = null; // the first error, if any, must be able to take its place
+
+        var (name, id) = ReadExportLine(pending[0]);
+        if (id is not null)
+        {
+            var job = await agent.GetLxcJobAsync(id, ct);
+            if (job is { State: LxcJobState.Running }) return; // nothing is saved, so the cleared message does not matter
+            if (job is null)
+            {
+                run.HasInterrupt = true;
+                lines.Add(Msg.F("Container {0}: the end of the export could not be observed (agent restarted?).", name));
+                pending.Clear();
+            }
+            else
+            {
+                ReadExport(run, job, lines);
+                pending.RemoveAt(0);
+            }
+            run.Pending = string.Join('\n', pending);
+        }
+
+        if (run.Pending.Length > 0)
+        {
+            // The next one, with the settings the task has now.
+            var task = await tasks.GetTaskAsync(run.TaskId);
+            if (task is null) return;
+            await StartNextExportAsync(task, run, lines, ct);
+        }
+        if (before == (run.Pending, lines.Count)) return; // still waiting for its turn
+
+        run.Details = lines.Count == 0 ? null : string.Join('\n', lines);
+        if (run.Pending.Length > 0)
+        {
+            run.Message ??= ExportInProgress;
+            await tasks.UpdateRunAsync(run);
+        }
+        else
+        {
+            run.Message ??= run.HasCancel ? "Cancelled." : run.HasInterrupt ? "Interrupted." : "Export completed.";
+            await FinishAsync(run);
+        }
+    }
+
+    static void ReadExport(ScheduledRunRow run, LxcJob job, List<string> lines)
+    {
+        switch (job.State)
+        {
+            case LxcJobState.Done:
+                lines.Add(Msg.F("Container {0}: exported to {1}.", job.Name, job.File));
+                foreach (var old in job.Deleted ?? []) lines.Add(Msg.F("Old archive {0} deleted.", old));
+                break;
+            case LxcJobState.Cancelled:
+                run.HasCancel = true;
+                lines.Add(Msg.F("Container {0}: the export was cancelled.", job.Name));
+                break;
+            default:
+                Fail(run, lines, Msg.F("Container {0}: {1}", job.Name, job.Error ?? "?"));
+                break;
+        }
+        if (job.Warning is not null) Fail(run, lines, Msg.F("Container {0}: it could not be started again: {1}", job.Name, job.Warning));
+        if (job.RetentionError is not null) Fail(run, lines, Msg.F("Container {0}: old archives could not be deleted: {1}", job.Name, job.RetentionError));
+    }
+
+    /// <summary>Gives up the containers still to come and cancels the export in progress, whose end is recorded later.</summary>
+    async Task StopExportsAsync(ScheduledRunRow run, CancellationToken ct)
+    {
+        var current = PendingLines(run)[0];
+        var (_, id) = ReadExportLine(current);
+        if (id is not null) await agent.CancelLxcJobAsync(id, ct);
+        run.HasCancel = true;
+        var lines = run.Details is null ? new List<string>() : run.Details.Split('\n').ToList();
+        lines.Add("Stopped by an administrator.");
+        run.Details = string.Join('\n', lines);
+        run.Pending = id is null ? "" : current;
+        if (id is not null) await tasks.UpdateRunAsync(run);
+        else
+        {
+            if (run.Message == ExportInProgress) run.Message = null;
+            run.Message ??= "Stopped by an administrator.";
             await FinishAsync(run);
         }
     }

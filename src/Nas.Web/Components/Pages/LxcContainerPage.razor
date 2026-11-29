@@ -11,6 +11,10 @@
     <MudText Typo="Typo.h4">@Name</MudText>
     @if (detail is not null) { <MudChip T="string" Size="Size.Small" Color="@(Running ? Color.Success : Color.Default)">@detail.Container.State</MudChip> }
     <MudSpacer />
+    @if (detail is { Managed: true })
+    {
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Archive" Disabled="@(busy || Exporting || !(Stopped || Running))" OnClick="Export">@L["Export"]</MudButton>
+    }
     @if (detail is not null)
     {
         @if (Stopped)
@@ -26,6 +30,8 @@
         }
     }
 </MudStack>
+
+<LxcJobPanel @ref="jobPanel" JobChanged="@(j => job = j)" OnFinished="LoadAsync" />
 
 @if (error is not null)
 {
@@ -185,6 +191,9 @@ else if (error is null)
 
     Nas.Contracts.LxcDetail? detail;
     LxcStatus? status;
+    LxcJob? job;
+    LxcJobPanel? jobPanel;
+    bool Exporting => job?.State == LxcJobState.Running;
     string? error;
     bool busy, dirty, autostart;
     int? memoryMb, cpus, sizeGb;
@@ -224,6 +233,14 @@ else if (error is null)
     {
         try { folders = await Agent.GetLxcFoldersAsync(Name); folderError = null; }
         catch (AgentException e) { folders = []; folderError = L.Translate(e.Message); }
+    }
+
+    async Task Export()
+    {
+        var parameters = new DialogParameters<LxcExportDialog> { { x => x.Container, Name }, { x => x.Running, Running } };
+        var dialog = await Dialogs.ShowAsync<LxcExportDialog>(L["Export {0}", Name], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false } && jobPanel is not null) await jobPanel.RefreshAsync();
     }
 
     async Task AddFolder()

@@ -27,7 +27,11 @@ else if (status is not null)
     {
         <MudAlert Severity="Severity.Warning" Class="mb-4">@L["The private LXC network (lxcbr0) is not running: only host bridges can be used. Restart it on the NAS with:"] <code>sudo systemctl restart lxc-net</code></MudAlert>
     }
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="Create" Class="mb-4">@L["Create a container"]</MudButton>
+    <MudStack Row="true" Wrap="Wrap.Wrap" Class="mb-4">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="Create">@L["Create a container"]</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Unarchive" Disabled="@(job?.State == LxcJobState.Running)" OnClick="RestoreContainer">@L["Restore a container"]</MudButton>
+    </MudStack>
+    <LxcJobPanel @ref="jobPanel" JobChanged="@(j => job = j)" OnFinished="LoadAsync" />
 
     <MudTable Items="containers" Class="desk-grow" Hover="true" Dense="true" Loading="@(!loaded)">
         <HeaderContent>
@@ -74,6 +78,8 @@ else
         await JS.InvokeVoidAsync("open", "/lxc/window/" + Uri.EscapeDataString(name), "lxcterminal-" + name, "popup,width=960,height=620");
 
     LxcStatus? status;
+    LxcJob? job;
+    LxcJobPanel? jobPanel;
     IReadOnlyList<LxcContainer> containers = [];
     string? error;
     bool loaded, busy;
@@ -158,6 +164,18 @@ else
             message,
             yesText: L["Delete"], cancelText: L["Cancel"]);
         if (ok == true) await Act(c, "remove", L["{0} deleted.", c.Name]);
+    }
+
+    async Task RestoreContainer()
+    {
+        var parameters = new DialogParameters<LxcRestoreDialog>
+        {
+            { x => x.Bridges, status?.Bridges ?? [] }, { x => x.Nat, status?.Nat == true },
+            { x => x.Containers, containers.Select(c => c.Name).ToList() },
+        };
+        var dialog = await Dialogs.ShowAsync<LxcRestoreDialog>(L["Restore a container"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false } && jobPanel is not null) await jobPanel.RefreshAsync();
     }
 
     async Task Create()

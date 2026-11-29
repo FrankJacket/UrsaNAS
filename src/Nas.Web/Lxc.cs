@@ -72,6 +72,28 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), "LXC snapshot deleted", $"{name}@{snapshot}");
     }
 
+    public async Task ExportAsync(string name, ExportLxcRequest r)
+    {
+        if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateExport(r)) is { } e) throw new AgentException(e);
+        await agent.ExportLxcAsync(name, r);
+        var destination = r.Path.Length == 0 ? r.Place : r.Place + "/" + r.Path;
+        await repo.AuditAsync(await ActorAsync(), "LXC container export started", $"{name} → {destination}");
+    }
+
+    public async Task RestoreAsync(RestoreLxcRequest r)
+    {
+        if (LxcRules.ValidateRestore(r) is { } e) throw new AgentException(e);
+        await agent.RestoreLxcAsync(r);
+        await repo.AuditAsync(await ActorAsync(), "LXC container restore started",
+            r.TrustPrivileged ? $"{r.Name} ← {r.File} (privileged)" : $"{r.Name} ← {r.File}");
+    }
+
+    public async Task CancelJobAsync(LxcJob job)
+    {
+        await agent.CancelLxcJobAsync(job.Id);
+        await repo.AuditAsync(await ActorAsync(), "LXC export or restore cancelled", job.Name);
+    }
+
     public async Task CreateAsync(CreateLxcRequest r)
     {
         if (LxcRules.ValidateCreate(r) is { } e) throw new AgentException(e);

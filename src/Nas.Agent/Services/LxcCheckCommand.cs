@@ -26,7 +26,7 @@ public static class LxcCheckCommand
             var users = new UserService(run);
             var acl = new AclService(run, users, new GroupService(run, users), cfg);
             var backup = new BackupService(run, acl, cfg, NullLogger<BackupService>.Instance, new NoLifetime());
-            var lxc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new LxcImageCatalog(), cfg, acl);
+            var lxc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new LxcImageCatalog(), cfg, acl, new LxcArchiver());
 
             var name = Environment.GetEnvironmentVariable("LXC_NAME") ?? "";
             int? pid = int.TryParse(Environment.GetEnvironmentVariable("LXC_PID"), NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : null;

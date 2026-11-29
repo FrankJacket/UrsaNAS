@@ -1,0 +1,119 @@
+@* The export or restore in progress, or the result of the last one until it is closed. *@
+@inherits AutoRefreshBase
+@inject AgentClient Agent
+@inject LxcOperations Ops
+@inject ISnackbar Snack
+
+@if (job is { } j)
+{
+    <MudAlert Severity="@SeverityOf(j)" Class="mb-3" NoIcon="@(j.State == LxcJobState.Running)"
+              ShowCloseIcon="@(j.State != LxcJobState.Running)" CloseIconClicked="() => Dismiss(j)">
+        <div><b>@Title(j)</b></div>
+        <div style="word-break:break-all">@j.File</div>
+        @if (j.State == LxcJobState.Running)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2">
+                <div style="min-width:220px">
+                    @if (j.Percent is { } percent)
+                    {
+                        <MudProgressLinear Value="percent" Color="Color.Primary" Class="mb-1" />
+                    }
+                    else
+                    {
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mb-1" />
+                    }
+                    <MudText Typo="Typo.caption">@StepText(j.Step)@(j.Percent is { } p ? $" — {p} %" : "")</MudText>
+                </div>
+                @if (j.Step != LxcJobStep.Restarting)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="cancelling" OnClick="() => Cancel(j)">@L["Cancel"]</MudButton>
+                }
+            </MudStack>
+        }
+        @if (j.Error is not null) { <div>@L.Translate(j.Error)</div> }
+        @if (j.RetentionError is not null) { <div>@L["The old archives could not be deleted:"] @L.Translate(j.RetentionError)</div> }
+        @if (j.Warning is not null)
+        {
+            <div>@(j.Kind == LxcJobKind.Export ? L["The container could not be started again:"] + " " : "")@L.Translate(j.Warning)</div>
+        }
+    </MudAlert>
+}
+
+@code {
+    /// <summary>Called when an export or a restore ends while the panel is shown.</summary>
+    [Parameter] public EventCallback OnFinished { get; set; }
+
+    /// <summary>The job in progress, for the page that holds the panel.</summary>
+    [Parameter] public EventCallback<LxcJob?> JobChanged { get; set; }
+
+    LxcJob? job;
+    bool cancelling;
+
+    protected override TimeSpan Interval => TimeSpan.FromSeconds(2);
+
+    protected override Task LoadAsync() => InvokeAsync(ReadAsync);
+
+    async Task ReadAsync()
+    {
+        LxcJob? now;
+        try { now = (await Agent.GetLxcJobsAsync()).FirstOrDefault(); }
+        catch (Exception e) when (e is AgentException or HttpRequestException or TaskCanceledException) { return; }
+        var before = job;
+        job = now;
+        if (now?.State != LxcJobState.Running) cancelling = false;
+        if (before?.Id != now?.Id || before?.State != now?.State) await JobChanged.InvokeAsync(now);
+        if (before is { State: LxcJobState.Running } && now is not { State: LxcJobState.Running }) await OnFinished.InvokeAsync();
+    }
+
+    /// <summary>Reads at once, after an export or a restore was asked for.</summary>
+    public async Task RefreshAsync()
+    {
+        await ReadAsync();
+        StateHasChanged();
+    }
+
+    async Task Cancel(LxcJob j)
+    {
+        cancelling = true;
+        try { await Ops.CancelJobAsync(j); }
+        catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); cancelling = false; }
+        catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); cancelling = false; }
+    }
+
+    async Task Dismiss(LxcJob j)
+    {
+        try { await Agent.DismissLxcJobAsync(j.Id); }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { return; }
+        await ReadAsync();
+    }
+
+    static Severity SeverityOf(LxcJob j) => j.State switch
+    {
+        LxcJobState.Failed => Severity.Error,
+        LxcJobState.Cancelled => Severity.Warning,
+        LxcJobState.Done => j.Warning is null && j.RetentionError is null ? Severity.Success : Severity.Warning,
+        _ => Severity.Info,
+    };
+
+    string Title(LxcJob j) => (j.Kind, j.State) switch
+    {
+        (LxcJobKind.Export, LxcJobState.Running) => L["Exporting {0}", j.Name],
+        (LxcJobKind.Export, LxcJobState.Done) => L["{0} exported.", j.Name],
+        (LxcJobKind.Export, LxcJobState.Failed) => L["The export of {0} failed.", j.Name],
+        (LxcJobKind.Export, _) => L["The export of {0} was cancelled.", j.Name],
+        (_, LxcJobState.Running) => L["Restoring {0}", j.Name],
+        (_, LxcJobState.Done) => L["{0} restored. It does not start with the NAS.", j.Name],
+        (_, LxcJobState.Failed) => L["The restore of {0} failed.", j.Name],
+        _ => L["The restore of {0} was cancelled.", j.Name],
+    };
+
+    string StepText(LxcJobStep step) => step switch
+    {
+        LxcJobStep.ShuttingDown => L["Shutting the container down…"],
+        LxcJobStep.Archiving => L["Writing the archive…"],
+        LxcJobStep.Extracting => L["Restoring the files…"],
+        LxcJobStep.Checking => L["Checking the restored files…"],
+        LxcJobStep.Restarting => L["Starting the container again…"],
+        _ => L["Preparing…"],
+    };
+}

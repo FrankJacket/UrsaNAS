@@ -82,10 +82,11 @@ public class LxcRulesTests
     }
 }
 
-public class LxcServiceTests : IDisposable
+public partial class LxcServiceTests : IDisposable
 {
     readonly string _dir = (Path.Combine(Path.GetTempPath(), "ursanas-lxc-test-" + Guid.NewGuid().ToString("N"))).Replace((char)92, '/');
     readonly FakeRunner _run = new();
+    readonly TestArchiver _archiver = new();
     readonly LxcService _svc;
     readonly IConfiguration _cfg;
 
@@ -457,7 +458,7 @@ public class LxcServiceTests : IDisposable
         var users = new UserService(_run);
         var acl = new AclService(_run, users, new GroupService(_run, users), _cfg);
         var backup = new BackupService(_run, acl, _cfg, NullLogger<BackupService>.Instance, new StubLifetime());
-        _svc = new LxcService(_run, new VmService(_run, acl, backup, _cfg), backup, new FakeLxcImageSource(), _cfg, acl);
+        _svc = new LxcService(_run, new VmService(_run, acl, backup, _cfg), backup, new FakeLxcImageSource(), _cfg, acl, _archiver);
     }
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
@@ -1052,7 +1053,7 @@ public class LxcServiceTests : IDisposable
         var users = new UserService(run);
         var acl = new AclService(run, users, new GroupService(run, users), cfg);
         var backup = new BackupService(run, acl, cfg, NullLogger<BackupService>.Instance, new StubLifetime());
-        var svc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new FakeLxcImageSource(), cfg, acl);
+        var svc = new LxcService(run, new VmService(run, acl, backup, cfg), backup, new FakeLxcImageSource(), cfg, acl, new FakeLxcArchiver());
 
         Assert.Equal(LxcHostState.Ready, (await svc.StatusAsync()).State);
         Assert.Equal(["test-alpine", "web"], (await svc.ListAsync()).Select(c => c.Name));

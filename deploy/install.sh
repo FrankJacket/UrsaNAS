@@ -166,7 +166,8 @@ if [ "$ARCH" = amd64 ]; then
   say "Installing LXC containers"
   # lxc-templates, wget, gnupg: images are downloaded and their signature checked      lxcfs: containers see their own limits
   # dnsmasq-base: DHCP and DNS of the private network (lxcbr0)                         uidmap: unprivileged containers
-  if apt_install lxc lxc-templates dnsmasq-base lxcfs uidmap gnupg wget; then
+  # zstd, libcap2-bin (getcap): export and restore of containers
+  if apt_install lxc lxc-templates dnsmasq-base lxcfs uidmap gnupg wget zstd libcap2-bin; then
     # The private network is not switched on by every distribution.
     if grep -q "^USE_LXC_BRIDGE=" /etc/default/lxc-net 2>/dev/null; then
       sed -i "s/^USE_LXC_BRIDGE=.*/USE_LXC_BRIDGE=\"true\"/" /etc/default/lxc-net
@@ -177,6 +178,13 @@ if [ "$ARCH" = amd64 ]; then
     # Restarted only when the network is missing: running containers are plugged into it.
     [ -e /sys/class/net/lxcbr0 ] || systemctl restart lxc-net || warn "the private LXC network (lxcbr0) could not be started"
     systemctl enable --now lxcfs >/dev/null 2>&1 || warn "lxcfs could not be started"
+    # The lxc@ unit of the LXC package also runs its stop command when the container has already stopped: lxc-stop then
+    # fails and leaves the unit "failed" after a normal shutdown. Its exit code is ignored; a failed start still shows.
+    # The name differs from the per-container drop-in of UrsaNAS (ursanas.conf), which would otherwise replace this one.
+    D=/etc/systemd/system/lxc@.service.d
+    mkdir -p "$D"
+    printf '# Written by UrsaNAS.\n[Service]\nExecStop=\nExecStop=-/usr/bin/lxc-stop -n %%i\n' > "$D/ursanas-stop.conf"
+    chmod 755 "$D"; chmod 644 "$D/ursanas-stop.conf" # applied by the daemon-reload further down
     # User IDs of unprivileged containers (same range as the agent): reserved now, so that no new account is given a part of it.
     for f in /etc/subuid /etc/subgid; do
       touch "$f"

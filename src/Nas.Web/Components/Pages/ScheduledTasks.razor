@@ -25,6 +25,10 @@
         <MudTd>
             <MudText Typo="Typo.body2">@task.Name</MudText>
             <MudText Typo="Typo.caption" Class="d-block" Style="overflow-wrap:anywhere">@(task.Type == ScheduledTaskType.Script ? L["Account: {0}", task.RunAs] : string.Join(", ", task.TargetList()))</MudText>
+            @if (task.Type == ScheduledTaskType.LxcExport)
+            {
+                <MudText Typo="Typo.caption" Class="d-block" Style="overflow-wrap:anywhere">→ @task.Destination</MudText>
+            }
         </MudTd>
         <MudTd>@TypeText(task.Type)</MudTd>
         <MudTd>@ScheduleDescription.Describe(task.Rule(), L)</MudTd>
@@ -42,7 +46,7 @@
         </MudTd>
         <MudTd><MudSwitch T="bool" Value="task.Enabled" ValueChanged="v => SetEnabled(task, v)" Color="Color.Primary" /></MudTd>
         <MudTd Style="white-space:nowrap">
-            @if (running && task.Type == ScheduledTaskType.Script)
+            @if (running && task.Type is ScheduledTaskType.Script or ScheduledTaskType.LxcExport)
             {
                 <MudTooltip Text="@L["Stop"]">
                     <MudIconButton Icon="@Icons.Material.Filled.Stop" Size="Size.Small" Color="Color.Warning" OnClick="() => Stop(task)" />
@@ -91,6 +95,7 @@
         ScheduledTaskType.Trim => L["Pool TRIM"],
         ScheduledTaskType.SelfTest => L["SMART self-test"],
         ScheduledTaskType.Script => L["Custom script"],
+        ScheduledTaskType.LxcExport => L["Container export"],
         _ => L["ZFS snapshots"],
     };
 
@@ -122,6 +127,7 @@
                 ScheduledTaskType.Script => L["The task, its script and its history are removed."],
                 ScheduledTaskType.Trim => L["The task and its history are removed. A TRIM already started goes on."],
                 ScheduledTaskType.SelfTest => L["The task and its history are removed. A self-test already started goes on."],
+                ScheduledTaskType.LxcExport => L["The task and its history are removed. The archives it created are kept."],
                 _ => L["The task and its history are removed. Snapshots it already created are kept, and a scrub already started goes on."],
             },
             yesText: L["Delete"], cancelText: L["Cancel"]);

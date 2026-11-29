@@ -1,6 +1,6 @@
 @* Choosing a folder of the NAS: the File Manager window, where the only action is creating a folder (context menu). Remote
-   storage is offered on request. Files are shown to recognise the folders; only a folder can be chosen. Closes with the
-   real path of the folder on the NAS. *@
+   storage is offered on request. Files are shown to recognise the folders; only a folder can be chosen, unless a kind of
+   file is asked for: then only such a file can. Closes with the real path of what was chosen on the NAS. *@
 @inject Repo Repo
 @inject AgentClient Agent
 @inject NasOperations Ops
@@ -45,7 +45,7 @@
                     <MudTreeView @key="treeKey" T="Node" Items="@TopItems()" ServerData="LoadChildren" SelectedValue="selected" SelectedValueChanged="Select"
                                  ExpandOnDoubleClick="true" Hover="true" Dense="true" Class="dir-tree">
                         <ItemTemplate Context="item">
-                            <MudTreeViewItem @bind-Expanded="@item.Expanded" Items="@item.Children" Value="@item.Value" CanExpand="@item.Expandable" Disabled="@item.Value!.IsFile"
+                            <MudTreeViewItem @bind-Expanded="@item.Expanded" Items="@item.Children" Value="@item.Value" CanExpand="@item.Expandable" Disabled="@(item.Value!.IsFile && !CanChoose(item.Value!))"
                                              Icon="@NodeIcon(item.Value!)" IconColor="@(item.Value!.IsFile ? Color.Default : Color.Info)">
                                 <BodyContent>
                                     @{ var node = item.Value!; var st = statesBy.GetValueOrDefault(node.Place)?.GetValueOrDefault(node.Path); }
@@ -70,7 +70,10 @@
             <MudMenu @ref="menu" PositionAtCursor="true">
                 @if (menuNode is { IsFile: false })
                 {
-                    <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="() => NewFolder(menuNode)">@L["New folder"]</MudMenuItem>
+                    @if (FileExtension is null)
+                    {
+                        <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="() => NewFolder(menuNode)">@L["New folder"]</MudMenuItem>
+                    }
                     <MudMenuItem Icon="@Icons.Material.Filled.Refresh" OnClick="() => RefreshFolder(menuNode)">@L["Refresh"]</MudMenuItem>
                 }
             </MudMenu>
@@ -97,6 +100,10 @@
 @code {
     [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
     [Parameter] public bool IncludeRemote { get; set; }
+    /// <summary>End of the names of the files to choose from; null to choose a folder.</summary>
+    [Parameter] public string? FileExtension { get; set; }
+
+    bool CanChoose(Node n) => FileExtension is null ? !n.IsFile : n.IsFile && n.Name.EndsWith(FileExtension, StringComparison.Ordinal);
 
     sealed class Node
     {
@@ -135,7 +142,8 @@
         : remotes.Any(r => r.Dir == n.Place) ? Icons.Material.Filled.CloudQueue
         : NasOperations.IsDisk(n.Place) ? Icons.Material.Filled.Storage : Icons.Material.Filled.FolderShared;
     string DiskLabel(BackupTarget d) => L["Disk {0}", d.Dir] + (d.TotalBytes > 0 ? " (" + L["{0} free of {1}", Fmt.Size(d.FreeBytes, L.Lang), Fmt.Size(d.TotalBytes, L.Lang)] + ")" : "");
-    void Select(Node? n) { if (n is { IsFile: false }) selected = n; }
+    // Looking for a file, a click on a folder leaves nothing chosen.
+    void Select(Node? n) { if (n is not null) selected = CanChoose(n) ? n : FileExtension is null ? selected : null; }
 
     protected override async Task OnInitializedAsync()
     {
@@ -176,7 +184,7 @@
     async Task Context(MouseEventArgs e, Node n)
     {
         if (n.IsFile) return;
-        selected = n;
+        Select(n);
         menuNode = n;
         if (menu is not null) await menu.OpenMenuAsync(e);
     }

@@ -183,6 +183,26 @@ sealed class FakeZfsAgentHandler : HttpMessageHandler
     ];
     public List<SelfTestRequest> SelfTestStarts { get; } = [];
 
+    // ---- Containers: one export or restore at a time, as on the agent.
+    public List<(string Name, ExportLxcRequest Request)> Exports { get; } = [];
+    public Dictionary<string, LxcJob> LxcJobs { get; } = [];
+    public List<string> LxcCancels { get; } = [];
+    public HashSet<string> MissingContainers { get; } = [];
+    public bool FolderGone { get; set; }
+
+    public void StartManualJob() => LxcJobs["manual"] = Running("manual", "other");
+
+    static LxcJob Running(string id, string name) =>
+        new(id, LxcJobKind.Export, name, LxcJobState.Running, LxcJobStep.Archiving, null, $"/mnt/disk/exports/{name}.lxc.tar.zst", null, null);
+
+    /// <summary>Ends the last export started.</summary>
+    public void EndExport(LxcJobState state = LxcJobState.Done, string? error = null, string? warning = null, string? retention = null,
+        params string[] deleted)
+    {
+        var id = Exports[^1].Request.JobId!;
+        LxcJobs[id] = LxcJobs[id] with { State = state, Error = error, Warning = warning, RetentionError = retention, Deleted = deleted };
+    }
+
     public void SetTrim(TrimState state)
     {
         foreach (var disk in TrimDisks.Keys.ToList()) TrimDisks[disk] = state;
@@ -209,6 +229,27 @@ sealed class FakeZfsAgentHandler : HttpMessageHandler
         static HttpResponseMessage Done() => new(HttpStatusCode.NoContent);
         switch (request.Method.Method, path)
         {
+            case ("GET", "files/info"):
+                return Json(new PathInfo(!FolderGone, !FolderGone));
+            case ("GET", "backup/targets"):
+                return Json(new[] { new BackupTarget("/mnt/disk", null, "ext4", 100, 50, null) });
+            case ("GET", "remote"):
+                return Json(Array.Empty<RemoteStorage>());
+            case ("GET", "lxc/jobs"):
+                return Json(LxcJobs.Values.ToList());
+            case ("GET", _) when path.StartsWith("lxc/jobs/", StringComparison.Ordinal):
+                return LxcJobs.TryGetValue(path.Split('/')[2], out var job) ? Json(job) : new(HttpStatusCode.NotFound);
+            case ("POST", _) when path.StartsWith("lxc/jobs/", StringComparison.Ordinal):
+                LxcCancels.Add(path.Split('/')[2]);
+                return Done();
+            case ("POST", _) when path.StartsWith("lxc/containers/", StringComparison.Ordinal) && path.EndsWith("/export", StringComparison.Ordinal):
+                var container = path.Split('/')[2];
+                var export = (await request.Content!.ReadFromJsonAsync<ExportLxcRequest>(ct))!;
+                if (MissingContainers.Contains(container) || LxcJobs.Values.Any(j => j.State == LxcJobState.Running))
+                    return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { detail = "refused" }) };
+                Exports.Add((container, export));
+                LxcJobs[export.JobId!] = Running(export.JobId!, container);
+                return Done();
             case ("GET", "scripts/runs"):
                 return Json(ScriptRuns.Values.ToList());
             case ("POST", "scripts/runs"):
@@ -300,6 +341,162 @@ public class ScheduledTaskCoordinatorTests : IDisposable
     }
 
     async Task<ScheduledRunRow> LastRunAsync(int id) => (await _tasks.GetRunsAsync(id))[0];
+
+    async Task<int> AddExportAsync(params string[] containers) => await _tasks.SaveTaskAsync(new ScheduledTaskRow
+    {
+        Name = "exports", Type = ScheduledTaskType.LxcExport, Targets = string.Join('\n', containers), Keep = 3, SnapshotTag = "aaaa",
+        Destination = "/mnt/disk/exports",
+    });
+
+    Task PassAsync() => _coordinator.TickAsync(DateTime.UtcNow, Zone);
+
+    [Fact]
+    public async Task Containers_are_exported_one_after_the_other()
+    {
+        var id = await AddExportAsync("db", "web");
+        await _coordinator.RunNowAsync(id, "admin");
+
+        var (name, request) = Assert.Single(_agent.Exports);
+        Assert.Equal(("db", "/mnt/disk", "exports", "aaaa", 3), (name, request.Place, request.Path, request.Tag, request.Keep));
+        Assert.Matches("^[0-9a-f]{32}$", request.JobId);
+        Assert.Null(LxcRules.ValidateExport(request));
+        await PassAsync();
+        Assert.Single(_agent.Exports); // the first is not finished
+
+        _agent.EndExport(deleted: "db_old.lxc.tar.zst");
+        await PassAsync();
+        Assert.Equal(["db", "web"], _agent.Exports.Select(e => e.Name));
+        Assert.Equal(TaskRunStatus.Running, (await LastRunAsync(id)).Status);
+
+        _agent.EndExport();
+        await PassAsync();
+        var run = await LastRunAsync(id);
+        Assert.Equal((TaskRunStatus.Success, "Export completed.", ""), (run.Status, run.Message, run.Pending));
+        Assert.Contains("Old archive db_old.lxc.tar.zst deleted.", run.Details);
+    }
+
+    [Fact]
+    public async Task A_failure_does_not_stop_the_other_containers()
+    {
+        _agent.MissingContainers.Add("gone");
+        var id = await AddExportAsync("db", "gone", "web");
+        await _coordinator.RunNowAsync(id, "admin");
+        _agent.EndExport(LxcJobState.Failed, "disk full");
+        await PassAsync();
+        Assert.Equal(["db", "web"], _agent.Exports.Select(e => e.Name));
+        _agent.EndExport();
+        await PassAsync();
+
+        var run = await LastRunAsync(id);
+        Assert.Equal((TaskRunStatus.Failed, "Container db: disk full"), (run.Status, run.Message));
+        Assert.Contains("Container gone: refused", run.Details);
+        Assert.Contains("Container web: exported to", run.Details);
+    }
+
+    [Theory]
+    [InlineData("no start", null)]
+    [InlineData(null, "denied")]
+    public async Task An_export_that_leaves_something_wrong_fails_the_task(string? warning, string? retention)
+    {
+        var id = await AddExportAsync("web");
+        await _coordinator.RunNowAsync(id, "admin");
+        _agent.EndExport(warning: warning, retention: retention);
+        await PassAsync();
+
+        var run = await LastRunAsync(id);
+        Assert.Equal(TaskRunStatus.Failed, run.Status);
+        Assert.Contains(warning ?? retention!, run.Message);
+    }
+
+    [Fact]
+    public async Task The_task_waits_while_another_export_or_a_restore_runs()
+    {
+        _agent.StartManualJob();
+        var id = await AddExportAsync("web");
+        await _coordinator.RunNowAsync(id, "admin");
+        await PassAsync();
+
+        Assert.Empty(_agent.Exports);
+        var run = await LastRunAsync(id);
+        Assert.Equal((TaskRunStatus.Running, "Export in progress."), (run.Status, run.Message));
+
+        _agent.LxcJobs.Remove("manual");
+        await PassAsync();
+        Assert.Single(_agent.Exports);
+        _agent.EndExport();
+        await PassAsync();
+        Assert.Equal(TaskRunStatus.Success, (await LastRunAsync(id)).Status);
+    }
+
+    [Fact]
+    public async Task Stopping_cancels_the_current_export_and_those_to_come()
+    {
+        var id = await AddExportAsync("db", "web");
+        await _coordinator.RunNowAsync(id, "admin");
+        await Assert.ThrowsAsync<AgentException>(() => _coordinator.DeleteAsync(id));
+
+        await _coordinator.StopAsync(id, "admin");
+        Assert.Equal(_agent.Exports[0].Request.JobId, Assert.Single(_agent.LxcCancels));
+        _agent.EndExport(LxcJobState.Cancelled);
+        await PassAsync();
+
+        Assert.Single(_agent.Exports);
+        Assert.Equal(TaskRunStatus.Cancelled, (await LastRunAsync(id)).Status);
+        await _coordinator.DeleteAsync(id);
+    }
+
+    [Fact]
+    public async Task Stopping_a_task_that_waits_ends_it_at_once()
+    {
+        _agent.StartManualJob();
+        var id = await AddExportAsync("web");
+        await _coordinator.RunNowAsync(id, "admin");
+
+        await _coordinator.StopAsync(id, "admin");
+
+        Assert.Empty(_agent.LxcCancels); // the other export is not touched
+        Assert.Equal(TaskRunStatus.Cancelled, (await LastRunAsync(id)).Status);
+    }
+
+    [Fact]
+    public async Task An_export_forgotten_by_the_agent_interrupts_the_task()
+    {
+        var id = await AddExportAsync("db", "web");
+        await _coordinator.RunNowAsync(id, "admin");
+        _agent.LxcJobs.Clear();
+        await PassAsync();
+
+        Assert.Single(_agent.Exports);
+        Assert.Equal(TaskRunStatus.Interrupted, (await LastRunAsync(id)).Status);
+    }
+
+    [Fact]
+    public async Task Without_its_folder_a_task_exports_nothing_and_fails()
+    {
+        _agent.FolderGone = true;
+        var id = await AddExportAsync("db", "web");
+        await _coordinator.RunNowAsync(id, "admin");
+
+        Assert.Empty(_agent.Exports);
+        var run = await LastRunAsync(id);
+        Assert.Equal((TaskRunStatus.Failed, ""), (run.Status, run.Pending));
+        Assert.Contains("Container web:", run.Details);
+    }
+
+    [Fact]
+    public void An_export_task_needs_containers_a_folder_and_a_number_to_keep()
+    {
+        var t = new ScheduledTaskRow { Name = "e", Type = ScheduledTaskType.LxcExport, Targets = "web", Destination = "/mnt/disk", Keep = 3 };
+        Assert.Null(ScheduledTaskCoordinator.Validate(t));
+        t.Keep = 0;
+        Assert.NotNull(ScheduledTaskCoordinator.Validate(t));
+        (t.Keep, t.Destination) = (3, "");
+        Assert.NotNull(ScheduledTaskCoordinator.Validate(t));
+        (t.Destination, t.Targets) = ("/mnt/disk", "-x");
+        Assert.NotNull(ScheduledTaskCoordinator.Validate(t));
+        t.Targets = "";
+        Assert.NotNull(ScheduledTaskCoordinator.Validate(t));
+    }
 
     [Fact]
     public async Task Une_tache_due_s_execute_et_sa_prochaine_occurrence_est_enregistree()

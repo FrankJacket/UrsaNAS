@@ -53,7 +53,7 @@ sudo ./install.sh
 ### What the installer does
 
 - Installs Docker with Compose, KVM and libvirt (virtual machines), Samba, NFS, FTP (vsftpd), SMART monitoring, file system tools (Btrfs, exFAT, XFS), SMB/NFS client tools for remote storage, FUSE, and ZFS. NFS and FTP stay stopped until you switch them on from the *Services* page.
-- Installs LXC for system containers, turns on its private network (`lxcbr0`) and `lxcfs`, and reserves the user ID range of unprivileged containers (65536 IDs from 1000000, for root, in `/etc/subuid` and `/etc/subgid`).
+- Installs LXC for system containers (with `zstd` and `getcap`, used to export and restore them), turns on its private network (`lxcbr0`) and `lxcfs`, and reserves the user ID range of unprivileged containers (65536 IDs from 1000000, for root, in `/etc/subuid` and `/etc/subgid`). It also adds an override to the `lxc@` systemd unit, so that a container that has stopped normally is not shown as failed.
 - Debian only: it enables the `contrib` repository component, which provides ZFS (and builds the ZFS module, which takes longer). Ubuntu already includes ZFS.
 - Installs the official `rclone` (checksum verified) for OneDrive and Dropbox.
 - Creates the `ursanas` system account, copies the program to `/opt/ursanas`, and starts two services: `ursanas-agent` (the privileged part, reachable only through a local socket) and `ursanas-web` (the interface, on port 8080).

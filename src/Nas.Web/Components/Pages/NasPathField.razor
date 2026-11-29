@@ -19,6 +19,12 @@
     /// Otherwise, only a folder of a share or of a mounted drive.
     /// </summary>
     [Parameter] public bool Docker { get; set; }
+    /// <summary>Also accepts folders of mounted remote storage.</summary>
+    [Parameter] public bool Remotes { get; set; }
+    /// <summary>For a file whose name ends this way: the window then chooses such a file. Needs <see cref="Check"/>.</summary>
+    [Parameter] public string? FileExtension { get; set; }
+    /// <summary>Replaces the usual check: refuses the path with an <see cref="AgentException"/>, shown under the field.</summary>
+    [Parameter] public Func<string, Task>? Check { get; set; }
 
     string? error;
     int checkId; // only the last check counts: a late answer does not replace a newer one
@@ -34,11 +40,12 @@
         {
             try
             {
-                if (Docker) await Paths.CheckDockerAsync(path);
-                else await Paths.LocateFolderAsync(path);
+                if (Check is not null) await Check(path);
+                else if (Docker) await Paths.CheckDockerAsync(path);
+                else await Paths.LocateFolderAsync(path, Remotes);
             }
             catch (AgentException e) { result = L.Translate(e.Message); }
-            catch (HttpRequestException) { result = L["Agent unreachable."]; }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { result = L["Agent unreachable."]; }
         }
         if (id == checkId) error = result;
     }
@@ -49,7 +56,7 @@
         browsing = true;
         try
         {
-            if (await Paths.PickAsync(Docker) is { } path) await Enter(path);
+            if (await Paths.PickAsync(Docker || Remotes, FileExtension) is { } path) await Enter(path);
         }
         finally { browsing = false; }
     }

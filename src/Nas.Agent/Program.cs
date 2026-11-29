@@ -79,6 +79,10 @@ public partial class Program
             builder.Services.AddSingleton<ILxcImageSource, FakeLxcImageSource>();
         else
             builder.Services.AddSingleton<ILxcImageSource, LxcImageCatalog>();
+        if (builder.Configuration["URSANAS_FAKE"] == "1")
+            builder.Services.AddSingleton<ILxcArchiver, FakeLxcArchiver>();
+        else
+            builder.Services.AddSingleton<ILxcArchiver, LxcArchiver>();
         builder.Services.AddSingleton<LxcService>();
         builder.Services.AddHostedService<LxcFirewall>();
         builder.Services.AddSingleton<NetworkService>();
@@ -115,6 +119,8 @@ public partial class Program
         { app.Logger.LogWarning("System groups could not be prepared: {Message}", e.Message); }
 
         app.Services.GetRequiredService<ScriptService>(); // at startup: removes the script files left behind by an abrupt stop
+        // An export or a restore cut by a stop of the agent removes its unfinished files and restarts its container.
+        app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<LxcService>().StopJobs());
 
         app.UseWebSockets();
         app.MapGet("/terminal", (HttpContext ctx, IConfiguration cfg) => TerminalEndpoint.HandleAsync(ctx, cfg));
@@ -345,7 +351,18 @@ public partial class Program
             Read(async () => { await l.AddFolderAsync(name, r); return Results.NoContent(); }));
         app.MapDelete("/lxc/containers/{name}/folders", (string name, string target, LxcService l) =>
             Read(async () => { await l.RemoveFolderAsync(name, target); return Results.NoContent(); }));
-        app.MapPost("/lxc/containers/{name}/{action}", (string name, string action, LxcService l, CancellationToken ct) =>
+        // Export and restore run in the background: their progress is read from /lxc/jobs.
+        app.MapPost("/lxc/containers/{name}/export", (string name, ExportLxcRequest r, LxcService l) =>
+            Read(async () => { await l.ExportAsync(name, r); return Results.NoContent(); }));
+        app.MapGet("/lxc/archive", (string place, string path, string file, LxcService l, CancellationToken ct) =>
+            Read(async () => Results.Ok(await l.ArchiveAsync(place, path, file, ct))));
+        app.MapPost("/lxc/restore", (RestoreLxcRequest r, LxcService l) =>
+            Read(async () => { await l.RestoreAsync(r); return Results.NoContent(); }));
+        app.MapGet("/lxc/jobs", (LxcService l) => Results.Ok(l.Jobs()));
+        app.MapGet("/lxc/jobs/{id}", (string id, LxcService l) => l.JobById(id) is { } job ? Results.Ok(job) : Results.NotFound());
+        app.MapPost("/lxc/jobs/{id}/cancel", (string id, LxcService l) => { l.CancelJob(id); return Results.NoContent(); });
+        app.MapDelete("/lxc/jobs/{id}", (string id, LxcService l) => { l.DismissJob(id); return Results.NoContent(); });
+        app.MapPost("/lxc/containers/{name}/{action}",(string name, string action, LxcService l, CancellationToken ct) =>
             Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>
             TerminalEndpoint.HandleContainerAsync(name, ctx, cfg));

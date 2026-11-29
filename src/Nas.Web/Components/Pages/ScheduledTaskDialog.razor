@@ -1,5 +1,6 @@
 @inject ScheduledTaskOperations Ops
 @inject AgentClient Agent
+@inject NasPaths Paths
 
 @* Creating or editing a scheduled task. *@
 <MudDialog>
@@ -17,6 +18,7 @@
                     <MudSelectItem T="string" Value="@ScheduledTaskType.Scrub">@L["Pool scrub"]</MudSelectItem>
                     <MudSelectItem T="string" Value="@ScheduledTaskType.Trim">@L["Pool TRIM"]</MudSelectItem>
                     <MudSelectItem T="string" Value="@ScheduledTaskType.SelfTest">@L["SMART self-test"]</MudSelectItem>
+                    <MudSelectItem T="string" Value="@ScheduledTaskType.LxcExport">@L["Container export"]</MudSelectItem>
                     <MudSelectItem T="string" Value="@ScheduledTaskType.Script">@L["Custom script"]</MudSelectItem>
                 </MudSelect>
 
@@ -72,6 +74,38 @@
                         <MudText Typo="Typo.body2">@L["No disk with a serial number."]</MudText>
                     }
                     <MudText Typo="Typo.caption" Class="d-block">@L["Disks are recognized by their serial number. A new or replacement disk must be ticked here."]</MudText>
+                }
+                else if (IsExport)
+                {
+                    @if (containersError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@containersError</MudAlert>
+                    }
+
+                    <MudDataGrid T="string" Items="ContainerChoices()" MultiSelection="true" SelectedItems="selected" SelectedItemsChanged="SetSelected"
+                                 SelectOnRowClick="@(!busy)" Dense="true" Hover="true" Outlined="true" Elevation="0" FixedHeader="true" Height="220px"
+                                 Class="mt-3">
+                        <Columns>
+                            <SelectColumn T="string" ShowInHeader="true" />
+                            <TemplateColumn T="string" Title="@L["Container"]" Sortable="false">
+                                <CellTemplate>@context.Item</CellTemplate>
+                            </TemplateColumn>
+                            <TemplateColumn T="string" Title="@L["Status"]" Sortable="false">
+                                <CellTemplate>@(Found(context.Item)?.State ?? (loaded && containersError is null ? L["Not found"] : "—"))</CellTemplate>
+                            </TemplateColumn>
+                            <TemplateColumn T="string" Title="@L["Distribution"]" Sortable="false">
+                                <CellTemplate>@(Found(context.Item)?.Distribution ?? "—")</CellTemplate>
+                            </TemplateColumn>
+                        </Columns>
+                        <NoRecordsContent><MudText Class="pa-3" Typo="Typo.body2">@L["No containers."]</MudText></NoRecordsContent>
+                    </MudDataGrid>
+                    <MudText Typo="Typo.caption" Class="d-block">@L["A new container must be ticked here. A running container is shut down while it is exported, then started again."]</MudText>
+
+                    <NasPathField @bind-Value="task.Destination" Label="@L["Destination folder"]" Remotes="true" Disabled="busy" Class="mt-3" />
+
+                    <MudNumericField T="int" @bind-Value="task.Keep" Label="@L["Archives to keep for each container"]" Min="1" Max="@LxcRules.MaxKeptArchives"
+                                     HideSpinButtons="true" Disabled="busy" Class="mt-3"
+                                     HelperText="@L["After a successful export, older archives made by this task are deleted. Other files are never touched."]" />
                 }
                 else
                 {
@@ -137,7 +171,7 @@
                         }
                     </MudSelect>
                     <MudNumericField T="int" Value="rule.Minute" ValueChanged="v => rule = rule with { Minute = Math.Clamp(v, 0, 59) }" Label="@L["Minute of the hour"]"
-                                     Min="0" Max="59" Immediate="true" Disabled="busy" Style="max-width:280px" HelperText="@L["Hours are counted from midnight."]" />
+                                     Min="0" Max="59" Disabled="busy" Style="max-width:280px" HelperText="@L["Hours are counted from midnight."]" />
                 }
                 @if (rule.Repeat == RepeatKind.Weekly)
                 {
@@ -222,7 +256,8 @@
     IReadOnlyList<string> pools = [];
     IReadOnlyList<string> users = [];
     IReadOnlyList<SelfTestStatus> disks = [];
-    string? error, targetsError, disksError;
+    IReadOnlyList<LxcContainer> containers = [];
+    string? error, targetsError, disksError, containersError;
     bool busy, loaded;
     static readonly Dictionary<string, object?> NoSpellcheck = new() { ["spellcheck"] = "false" };
 
@@ -232,6 +267,7 @@
     bool IsScript => task.Type == ScheduledTaskType.Script;
     bool IsTrim => task.Type == ScheduledTaskType.Trim;
     bool IsSelfTest => task.Type == ScheduledTaskType.SelfTest;
+    bool IsExport => task.Type == ScheduledTaskType.LxcExport;
     TimeSpan? Time => ScheduleRule.TryTime(rule.Time, out var t) ? t.ToTimeSpan() : null;
 
     protected override async Task OnInitializedAsync()
@@ -243,6 +279,7 @@
                 Id = Existing.Id, Name = Existing.Name, Type = Existing.Type, Targets = Existing.Targets, Keep = Existing.Keep,
                 CatchUp = Existing.CatchUp, Enabled = Existing.Enabled,
                 Script = Existing.Script, RunAs = Existing.RunAs, TimeoutMinutes = Existing.TimeoutMinutes, TestType = Existing.TestType,
+                Destination = Existing.Destination,
             };
             rule = Existing.Rule();
             if (!RepeatKind.All.Contains(rule.Repeat)) rule = new ScheduleRule();
@@ -260,7 +297,35 @@
         catch (HttpRequestException) { targetsError = L["Agent unreachable."]; }
         // A new task only reads the disks when its type needs them: smartctl wakes sleeping disks.
         if (IsSelfTest) await LoadDisksAsync();
+        if (IsExport) await LoadContainersAsync();
         loaded = true;
+    }
+
+    bool containersLoaded;
+
+    async Task LoadContainersAsync()
+    {
+        if (containersLoaded) return;
+        containersLoaded = true;
+        containersError = null;
+        // Only the containers UrsaNAS can export.
+        try { containers = (await Agent.GetLxcContainersAsync()).Where(c => c.Managed).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList(); }
+        catch (AgentException e) { containersError = L.Translate(e.Message); containersLoaded = false; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { containersError = L["Agent unreachable."]; containersLoaded = false; }
+    }
+
+    LxcContainer? Found(string name) => containers.FirstOrDefault(c => c.Name == name);
+
+    /// <summary>The containers present, plus the task's containers that are gone (so that they can be unticked).</summary>
+    IReadOnlyList<string> ContainerChoices()
+    {
+        var present = containers.Select(c => c.Name).ToList();
+        return [.. present, .. selected.Where(s => !present.Contains(s)).Order(StringComparer.Ordinal)];
+    }
+
+    void SetSelected(HashSet<string> value)
+    {
+        if (!busy) selected = new HashSet<string>(value, StringComparer.Ordinal);
     }
 
     bool disksLoaded;
@@ -308,8 +373,11 @@
     async Task SetType(string? type)
     {
         task.Type = type ?? ScheduledTaskType.Snapshot;
-        selected.Clear();
+        selected = new HashSet<string>(StringComparer.Ordinal);
+        // The type only changes for a new task: each one starts with its own number of copies.
+        task.Keep = IsExport ? LxcRules.DefaultKeptArchives : new ScheduledTaskRow().Keep;
         if (IsSelfTest) await LoadDisksAsync();
+        if (IsExport) await LoadContainersAsync();
     }
 
     void Toggle(string name, bool on)
@@ -335,6 +403,8 @@
         {
             task.Targets = string.Join('\n', selected.Order(StringComparer.Ordinal));
             task.SetRule(rule);
+            // Checked again here: the folder may have been typed wrong, or be gone since it was entered.
+            if (IsExport && task.Destination.StartsWith('/')) await Paths.LocateFolderAsync(NasPaths.Normalize(task.Destination), remotes: true);
             await Ops.SaveAsync(task);
             Dialog.Close(DialogResult.Ok(task.Name));
             return;

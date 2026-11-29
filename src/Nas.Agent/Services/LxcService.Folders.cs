@@ -68,6 +68,7 @@ public sealed partial class LxcService
         try
         {
             var ct = CancellationToken.None;
+            EnsureNotBusy(name);
             await RequireAsync(name, ct);
             var c = ReadConfig(name);
             if (!c.Managed) throw new OperationException(Msg.F("UrsaNAS did not create the container “{0}”: its settings are not changed here.", name));
