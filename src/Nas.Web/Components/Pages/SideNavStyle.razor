@@ -1,0 +1,20 @@
+@* The look of the windows with a side bar (Docker, LXC containers): the sections on the left, the chosen one on the right. *@
+<style>
+    .dockwin { display: flex; height: 100%; min-height: 0; }
+    .dockwin-nav {
+        flex: none; width: 210px; padding: 8px; display: flex; flex-direction: column; gap: 2px;
+        border-right: 1px solid var(--mud-palette-lines-default); overflow-y: auto;
+    }
+    .dockwin-item {
+        display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 10px 12px; border: 0; border-radius: var(--mud-default-borderradius);
+        background: transparent; color: var(--mud-palette-text-primary); font: inherit; text-align: left; cursor: pointer;
+    }
+    .dockwin-item:hover { background: var(--mud-palette-action-default-hover); }
+    .dockwin-item.active { background: var(--mud-palette-primary-hover); color: var(--mud-palette-primary); font-weight: 500; }
+    .dockwin-body { flex: 1 1 auto; min-width: 0; }
+    /* Narrow window: the side bar keeps the icons only. */
+    @@container ursa-dialog (max-width: 640px) {
+        .dockwin-nav { width: 56px; }
+        .dockwin-label { display: none; }
+    }
+</style>

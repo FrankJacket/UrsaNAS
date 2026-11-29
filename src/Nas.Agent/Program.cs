@@ -336,6 +336,13 @@ public partial class Program
         app.MapPost("/lxc/containers", (CreateLxcRequest r, LxcService l) =>
             Read(async () => { await l.CreateAsync(r); return Results.NoContent(); }));
         app.MapGet("/lxc/images", (LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.ImagesAsync(ct))));
+        app.MapGet("/lxc/cached-images", (LxcService l) => Read(() => Task.FromResult(Results.Ok(l.CachedImages()))));
+        app.MapPost("/lxc/cached-images", (LxcImageRequest r, LxcService l) =>
+            Read(async () => { await l.DownloadImageAsync(r); return Results.NoContent(); }));
+        app.MapDelete("/lxc/cached-images", (string distribution, string release, bool privileged, LxcService l) =>
+            Read(async () => { await l.DeleteImageAsync(distribution, release, privileged); return Results.NoContent(); }));
+        app.MapDelete("/lxc/cached-images/all", (LxcService l) =>
+            Read(async () => { await l.DeleteAllImagesAsync(); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.DetailAsync(name, ct))));
         app.MapPut("/lxc/containers/{name}/settings", (string name, LxcSettings s, LxcService l) =>
             Read(async () => { await l.SaveSettingsAsync(name, s); return Results.NoContent(); }));
@@ -364,6 +371,8 @@ public partial class Program
         app.MapDelete("/lxc/jobs/{id}", (string id, LxcService l) => { l.DismissJob(id); return Results.NoContent(); });
         app.MapPost("/lxc/containers/{name}/{action}",(string name, string action, LxcService l, CancellationToken ct) =>
             Read(async () => { await l.ActionAsync(name, action, ct); return Results.NoContent(); }));
+        app.MapGet("/docker/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>
+            TerminalEndpoint.HandleDockerAsync(name, ctx, cfg));
         app.MapGet("/lxc/containers/{name}/terminal", (string name, HttpContext ctx, IConfiguration cfg) =>
             TerminalEndpoint.HandleContainerAsync(name, ctx, cfg));
         // Chemin réel d'un partage, pour proposer un dossier du NAS comme volume.

@@ -203,7 +203,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     public const int IdBase = 1_000_000;
     public const int IdCount = 65_536;
     /// <summary>Folder UrsaNAS creates on a mounted disk, and dataset it creates in a ZFS pool.</summary>
-    public const string Folder = "ursanas-lxc";
+    public const string Folder = LxcRules.StorageFolder;
 
     readonly SemaphoreSlim _gate = new(1, 1); // creations and deletions; starting and stopping do not wait for a download
     readonly SemaphoreSlim _configGate = new(1, 1); // changes of an existing container; they do not wait for a download

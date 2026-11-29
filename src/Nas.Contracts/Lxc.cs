@@ -25,7 +25,22 @@ public sealed record LxcContainer(string Name, string State, bool Privileged, st
 public sealed record LxcStats(string Name, long CpuMicroseconds, long SampleMilliseconds, long MemoryBytes);
 
 /// <summary>An image of the public catalog (images.linuxcontainers.org).</summary>
-public sealed record LxcImage(string Distribution, string Release);
+/// <param name="Build">The date of its latest version, "20261117_13:00".</param>
+public sealed record LxcImage(string Distribution, string Release, string? Build = null);
+
+/// <summary>A copy of an image kept on the NAS: the next containers are created from it until it expires.</summary>
+/// <param name="Privileged">In the cache of privileged containers; unprivileged containers have one of their own.</param>
+/// <param name="Build">The date of its version, as in the catalog; null when unknown.</param>
+/// <param name="Expires">After this, the next creation downloads the image again.</param>
+public sealed record LxcCachedImage(string Distribution, string Release, bool Privileged, long SizeBytes, string? Build, DateTimeOffset? Expires)
+{
+    /// <summary>The catalog has a more recent version than this copy. Dates written this way sort as text.</summary>
+    public bool IsOutdated(IEnumerable<LxcImage> catalog) =>
+        Build is not null && catalog.Any(i => i.Distribution == Distribution && i.Release == Release && string.CompareOrdinal(i.Build, Build) > 0);
+}
+
+/// <summary>An image to download, or to bring up to date, in the cache of one kind of container.</summary>
+public sealed record LxcImageRequest(string Distribution, string Release, bool Privileged);
 
 /// <summary>
 /// <c>Bridge</c>: host bridge; empty = private LXC network (NAT). Storage: <c>StorageDir</c> (a mounted disk) or <c>Pool</c> (a ZFS pool,
@@ -105,6 +120,12 @@ public enum LxcJobStep { Preparing, ShuttingDown, Archiving, Extracting, Checkin
 
 public static class LxcRules
 {
+    /// <summary>Folder UrsaNAS creates on a mounted disk, and dataset it creates in a ZFS pool, for the files of containers.</summary>
+    public const string StorageFolder = "ursanas-lxc";
+
+    /// <summary>Whether a dataset holds files of containers: it is theirs, and cannot be shared.</summary>
+    public static bool IsStorageDataset(string dataset) => dataset.Split('/').Contains(StorageFolder);
+
     /// <summary>End of the name of every archive of a container.</summary>
     public const string ArchiveExtension = ".lxc.tar.zst";
 

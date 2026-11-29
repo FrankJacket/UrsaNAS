@@ -359,6 +359,19 @@ public class AgentClient(HttpClient http)
 
     public Task<IReadOnlyList<LxcImage>> GetLxcImagesAsync(CancellationToken ct = default) => GetListAsync<LxcImage>("lxc/images", ct);
 
+    public Task<IReadOnlyList<LxcCachedImage>> GetLxcCachedImagesAsync(CancellationToken ct = default) =>
+        GetListAsync<LxcCachedImage>("lxc/cached-images", ct);
+
+    public async Task DownloadLxcImageAsync(LxcImageRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("lxc/cached-images", req, ct), ct);
+
+    public async Task DeleteLxcImageAsync(string distribution, string release, bool privileged, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"lxc/cached-images?distribution={Uri.EscapeDataString(distribution)}"
+            + $"&release={Uri.EscapeDataString(release)}&privileged={(privileged ? "true" : "false")}", ct), ct);
+
+    public async Task DeleteAllLxcImagesAsync(CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync("lxc/cached-images/all", ct), ct);
+
     public async Task<LxcDetail> GetLxcDetailAsync(string name, CancellationToken ct = default)
     {
         using var r = await http.GetAsync($"lxc/containers/{Uri.EscapeDataString(name)}", ct);

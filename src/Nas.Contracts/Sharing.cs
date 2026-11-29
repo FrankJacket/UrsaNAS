@@ -179,6 +179,8 @@ public static partial class Rules
             if (s.Dataset is not null)
             {
                 if (ValidateDatasetName(s.Dataset) is { } e3) return e3;
+                if (LxcRules.IsStorageDataset(s.Dataset))
+                    return Msg.F("The dataset “{0}” belongs to the LXC containers: it cannot be shared.", s.Dataset);
                 if (!datasets.Add(s.Dataset)) return Msg.F("The dataset “{0}” is already used by another share.", s.Dataset);
             }
             if (s.Disk is not null)

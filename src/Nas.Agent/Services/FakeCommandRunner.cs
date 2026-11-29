@@ -93,6 +93,9 @@ public sealed class FakeCommandRunner : ICommandRunner
                 return FakeSystemctl(a);
             case "lxc-ls" or "lxc-info" or "lxc-cgroup" or "lxc-stop" or "lxc-wait" or "lxc-destroy" or "lxc-create":
                 return Lxc.Run(cmd, a);
+            // A download of an image alone: a container in a folder of its own ("-P"), with its own cache.
+            case "sh" when a.Contains("lxc-create") && a.Contains("-P"):
+                return FakeImageDownload(a);
             case "sh" when a.Contains("lxc-create"):
                 return Lxc.Run("lxc-create", a.SkipWhile(x => x != "lxc-create").Skip(1).ToList());
             case "zfs" when FakeLxc.IsSnapshotCommand(a):
@@ -102,6 +105,18 @@ public sealed class FakeCommandRunner : ICommandRunner
             default:
                 return Ok(); // chgrp, chmod, smbpasswd, smbcontrol, smbcacls, testparm…
         }
+    }
+
+    static CommandResult FakeImageDownload(IReadOnlyList<string> a)
+    {
+        var args = a.ToList();
+        var cache = args.First(x => x.StartsWith("LXC_CACHE_PATH=", StringComparison.Ordinal))["LXC_CACHE_PATH=".Length..];
+        var folder = $"{cache}/download/{args[args.IndexOf("-d") + 1]}/{args[args.IndexOf("-r") + 1]}/amd64/default";
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(folder + "/rootfs.tar.xz", new string('x', 4096));
+        File.WriteAllText(folder + "/build_id", "20261117_13:00\n");
+        File.WriteAllText(folder + "/expiry", DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds() + "\n");
+        return Ok();
     }
 
     // ---- Docker simulé : quelques conteneurs, images, volumes et réseaux qui réagissent aux commandes.

@@ -73,23 +73,23 @@ else if (loaded)
     <MudMenu @ref="menu" PositionAtCursor="true">
         @if (menuNode is { IsFile: false })
         {
-            <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="() => NewFolder(menuNode)">@L["New folder"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="@(async () => { await menu!.CloseMenuAsync(); await NewFolder(menuNode); })">@L["New folder"]</MudMenuItem>
         }
         @if (menuNode is { Path.Length: > 0 })
         {
-            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileRenameOutline" OnClick="() => Rename(menuNode)">@L["Rename"]</MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove" OnClick="() => MoveTo(menuNode, copy: false)">@L["Move"]</MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Filled.ContentCopy" OnClick="() => MoveTo(menuNode, copy: true)">@L["Copy"]</MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="() => Delete(menuNode)">@L["Delete"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileRenameOutline" OnClick="@(async () => { await menu!.CloseMenuAsync(); await Rename(menuNode); })">@L["Rename"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove" OnClick="@(async () => { await menu!.CloseMenuAsync(); await MoveTo(menuNode, copy: false); })">@L["Move"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.ContentCopy" OnClick="@(async () => { await menu!.CloseMenuAsync(); await MoveTo(menuNode, copy: true); })">@L["Copy"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(async () => { await menu!.CloseMenuAsync(); await Delete(menuNode); })">@L["Delete"]</MudMenuItem>
         }
         @if (menuNode is { IsFile: false })
         {
             @if (!NoPermissions)
             {
-                <MudMenuItem Icon="@Icons.Material.Filled.Lock" OnClick="() => OpenPermissions(menuNode)">@L["Permissions"]</MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.Lock" OnClick="@(async () => { await menu!.CloseMenuAsync(); await OpenPermissions(menuNode); })">@L["Permissions"]</MudMenuItem>
                 <MudDivider />
             }
-            <MudMenuItem Icon="@Icons.Material.Filled.Refresh" OnClick="() => Reload(menuNode)">@L["Refresh"]</MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.Refresh" OnClick="@(async () => { await menu!.CloseMenuAsync(); await Reload(menuNode); })">@L["Refresh"]</MudMenuItem>
         }
     </MudMenu>
 }

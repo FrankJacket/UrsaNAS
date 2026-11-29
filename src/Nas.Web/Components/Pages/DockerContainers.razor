@@ -4,6 +4,7 @@
 @inject DockerOperations Ops
 @inject IDialogService Dialogs
 @inject ISnackbar Snack
+@inject IJSRuntime JS
 
 @if (!InWindow)
 {
@@ -76,6 +77,8 @@ else if (!loaded)
                                 {
                                     <RowAction Icon="@Icons.Material.Filled.PlayArrow" Title="@L["Start"]" Color="Color.Primary" Disabled="busy" OnClick='() => Act(c, "start", L["Container started."])' />
                                 }
+                                <RowAction Icon="@Icons.Material.Filled.Terminal" Title="@L["Terminal"]" Color="Color.Primary" Disabled="@(c.State != "running")" Href="@(DockNav is null ? "/docker/terminal/" + Uri.EscapeDataString(c.Name) : null)" OnClick="@(() => DockNav?.ShowTerminal(c.Name))" />
+                                <RowAction Icon="@Icons.Material.Filled.OpenInNew" Title="@L["Open the terminal in a new window"]" Disabled="@(c.State != "running")" OnClick="() => OpenWindow(c.Name)" />
                                 <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="busy" OnClick="() => Edit(c)" />
                                 <RowAction Icon="@Icons.Material.Filled.Article" Title="@L["Logs"]" OnClick="() => Logs(c)" />
                                 <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(c)" />
@@ -122,6 +125,9 @@ else if (!loaded)
         catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
         loaded = true;
     }
+
+    async Task OpenWindow(string name) =>
+        await JS.InvokeVoidAsync("open", "/docker/window/" + Uri.EscapeDataString(name), "dockerterminal-" + name, "popup,width=960,height=620");
 
     static Color StateColor(string s) => s switch { "running" => Color.Success, "exited" or "created" => Color.Default, _ => Color.Warning };
 

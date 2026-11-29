@@ -1,4 +1,6 @@
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Nas.Contracts;
 
@@ -27,6 +29,58 @@ public static class TerminalEndpoint
         "-v", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "--", "/bin/sh", "-c", "cd /root 2>/dev/null; command -v bash >/dev/null && exec bash -l; exec sh -l",
     ];
+
+    /// <summary>A shell inside a running Docker container (docker exec), as the user the image runs as.</summary>
+    public static async Task<IResult> HandleDockerAsync(string name, HttpContext ctx, IConfiguration cfg)
+    {
+        if (Rules.ValidateDockerName(name) is not null) return Results.BadRequest();
+        var session = Guid.NewGuid().ToString("N");
+        try
+        {
+            return await RunAsync(ctx, cfg, cfg["Docker:Binary"] ?? "docker", DockerShellArgs(name, session), "/", new Dictionary<string, string>());
+        }
+        // Stopping docker exec does not stop what it started in the container.
+        finally { if (OperatingSystem.IsLinux()) HangUp(MarkedProcesses("/proc", SessionMark(session))); }
+    }
+
+    /// <summary>The variable that marks the processes of one terminal: those started from its shell inherit it.</summary>
+    public static string SessionMark(string session) => "URSANAS_TERMINAL=" + session;
+
+    // bash when the image has it. An image without any shell shows Docker's own message in the terminal.
+    public static string[] DockerShellArgs(string name, string session) =>
+    [
+        "exec", "-i", "-t", "-e", "TERM=xterm-256color", "-e", SessionMark(session), name,
+        "/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash; exec sh",
+    ];
+
+    /// <summary>The processes of the NAS, containers included, that have this variable in their environment.</summary>
+    public static IReadOnlyList<int> MarkedProcesses(string proc, string mark)
+    {
+        var wanted = Encoding.UTF8.GetBytes("\0" + mark + "\0");
+        var found = new List<int>();
+        foreach (var folder in Directory.EnumerateDirectories(proc))
+        {
+            if (!int.TryParse(Path.GetFileName(folder), out var pid) || pid <= 1) continue;
+            try
+            {
+                // Variables end with a zero byte; one more in front, and only a whole variable matches.
+                byte[] environment = [0, .. File.ReadAllBytes(Path.Combine(folder, "environ"))];
+                if (environment.AsSpan().IndexOf(wanted) >= 0) found.Add(pid);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // ended meanwhile
+        }
+        return found;
+    }
+
+    const int SIGHUP = 1;
+
+    [DllImport("libc")] static extern int kill(int pid, int signal);
+
+    // What a terminal sends when it is closed: the shell and its commands end, those started with nohup go on.
+    static void HangUp(IEnumerable<int> processes)
+    {
+        foreach (var pid in processes) kill(pid, SIGHUP);
+    }
 
     static async Task<IResult> RunAsync(HttpContext ctx, IConfiguration cfg, string program, string[] args, string workDir, Dictionary<string, string> env)
     {

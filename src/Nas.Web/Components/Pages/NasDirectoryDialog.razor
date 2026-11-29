@@ -72,9 +72,9 @@
                 {
                     @if (FileExtension is null)
                     {
-                        <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="() => NewFolder(menuNode)">@L["New folder"]</MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.CreateNewFolder" OnClick="@(async () => { await menu!.CloseMenuAsync(); await NewFolder(menuNode); })">@L["New folder"]</MudMenuItem>
                     }
-                    <MudMenuItem Icon="@Icons.Material.Filled.Refresh" OnClick="() => RefreshFolder(menuNode)">@L["Refresh"]</MudMenuItem>
+                    <MudMenuItem Icon="@Icons.Material.Filled.Refresh" OnClick="@(async () => { await menu!.CloseMenuAsync(); await RefreshFolder(menuNode); })">@L["Refresh"]</MudMenuItem>
                 }
             </MudMenu>
         }

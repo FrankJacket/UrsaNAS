@@ -65,6 +65,8 @@
     [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
     [Parameter] public IReadOnlyList<string> Bridges { get; set; } = [];
     [Parameter] public bool Nat { get; set; }
+    /// <summary>The copy of an image the container is made from, when asked from the list of images.</summary>
+    [Parameter] public LxcCachedImage? Image { get; set; }
 
     string name = "", distribution = "", release = "", bridge = "", storage = "";
     bool privileged, busy;
@@ -79,7 +81,12 @@
         try
         {
             images = await Agent.GetLxcImagesAsync();
-            DistributionChanged(images.Any(i => i.Distribution == "debian") ? "debian" : images.FirstOrDefault()?.Distribution ?? "");
+            DistributionChanged(Image?.Distribution ?? (images.Any(i => i.Distribution == "debian") ? "debian" : images.FirstOrDefault()?.Distribution ?? ""));
+            if (Image is not null)
+            {
+                if (images.Any(i => i.Distribution == Image.Distribution && i.Release == Image.Release)) release = Image.Release;
+                privileged = Image.Privileged;
+            }
         }
         catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
         // ZFS and mounted disks are optional: without them only the system disk is offered.
@@ -89,12 +96,17 @@
     }
 
     // Release names do not tell which one is the newest: Debian and Ubuntu propose the one UrsaNAS runs on, the others the last of the list.
+    internal static string PreferredRelease(IReadOnlyList<LxcImage> images, string distribution)
+    {
+        var releases = images.Where(i => i.Distribution == distribution).Select(i => i.Release).ToList();
+        var preferred = distribution switch { "debian" => "trixie", "ubuntu" => "resolute", _ => null };
+        return preferred is not null && releases.Contains(preferred) ? preferred : releases.LastOrDefault() ?? "";
+    }
+
     void DistributionChanged(string value)
     {
         distribution = value;
-        var releases = images.Where(i => i.Distribution == value).Select(i => i.Release).ToList();
-        var preferred = value switch { "debian" => "trixie", "ubuntu" => "resolute", _ => null };
-        release = preferred is not null && releases.Contains(preferred) ? preferred : releases.LastOrDefault() ?? "";
+        release = PreferredRelease(images, value);
     }
 
     async Task Save()

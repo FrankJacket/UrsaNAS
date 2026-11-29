@@ -8,10 +8,12 @@ namespace Nas.Web;
 /// </summary>
 public static class TerminalProxy
 {
-    /// <param name="container">LXC container the shell runs in; null for a shell on the NAS.</param>
-    public static async Task<IResult> HandleAsync(HttpContext ctx, IConfiguration cfg, Data.Repo repo, string? container = null)
+    /// <param name="container">Container the shell runs in; null for a shell on the NAS.</param>
+    /// <param name="docker">The container is a Docker one, not an LXC one.</param>
+    public static async Task<IResult> HandleAsync(HttpContext ctx, IConfiguration cfg, Data.Repo repo, string? container = null, bool docker = false)
     {
-        if (container is not null && !Nas.Contracts.LxcRules.IsName(container)) return Results.BadRequest();
+        if (container is not null && !(docker ? Nas.Contracts.Rules.ValidateDockerName(container) is null : Nas.Contracts.LxcRules.IsName(container)))
+            return Results.BadRequest();
         if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
         if (ctx.Request.Headers.Origin.FirstOrDefault() is { } origin
             && (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || !string.Equals(o.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
@@ -19,7 +21,8 @@ public static class TerminalProxy
 
         int.TryParse(ctx.Request.Query["cols"], out var cols);
         int.TryParse(ctx.Request.Query["rows"], out var rows);
-        var path = container is null ? "/terminal" : $"/lxc/containers/{Uri.EscapeDataString(container)}/terminal";
+        var kind = docker ? "docker" : "lxc";
+        var path = container is null ? "/terminal" : $"/{kind}/containers/{Uri.EscapeDataString(container)}/terminal";
         var uri = AgentTransport.WebSocketUri(cfg, $"{path}?cols={Math.Clamp(cols, 1, 1000)}&rows={Math.Clamp(rows, 1, 500)}");
         using var invoker = new HttpMessageInvoker(AgentTransport.CreateHandler(cfg));
         using var agent = new ClientWebSocket();
@@ -30,7 +33,7 @@ public static class TerminalProxy
         var actor = ctx.User.Identity?.Name ?? "unknown";
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
         if (container is null) await repo.AuditAsync(actor, "Terminal opened", ip);
-        else await repo.AuditAsync(actor, "LXC container terminal opened", $"{container} ({ip})");
+        else await repo.AuditAsync(actor, docker ? "Docker container terminal opened" : "LXC container terminal opened", $"{container} ({ip})");
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
 
@@ -55,7 +58,8 @@ public static class TerminalProxy
         foreach (var s in new WebSocket[] { agent, ws })
             if (s.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 try { await s.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch (Exception e) when (e is WebSocketException or OperationCanceledException) { }
-        await repo.AuditAsync(actor, container is null ? "Terminal closed" : "LXC container terminal closed", container);
+        var closed = container is null ? "Terminal closed" : docker ? "Docker container terminal closed" : "LXC container terminal closed";
+        await repo.AuditAsync(actor, closed, container);
         return Results.Empty;
     }
 }

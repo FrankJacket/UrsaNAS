@@ -5,7 +5,9 @@
 @* Terminal sur la machine : un shell root. Réservé aux administrateurs ; l'ouverture est inscrite au journal.
    Le composant remplit son conteneur : fenêtre flottante du bureau ou page /terminal/window. *@
 <div style="position:relative; display:flex; flex-direction:column; height:100%; min-height:0; background:#000">
-    <div style="padding:4px 12px; font-size:12px; background:#7a1f1f; color:#fff">@(Container is null ? L["Root shell on the NAS: everything you type runs with full rights. This session is recorded in the audit log."] : L["Root shell in the container {0}. This session is recorded in the audit log.", Container])</div>
+    <div style="padding:4px 12px; font-size:12px; background:#7a1f1f; color:#fff">@(Container is null ? L["Root shell on the NAS: everything you type runs with full rights. This session is recorded in the audit log."]
+        : Docker ? L["Shell in the container {0}. This session is recorded in the audit log.", Container]
+        : L["Root shell in the container {0}. This session is recorded in the audit log.", Container])</div>
     <div @ref="screen" style="flex:1; min-height:0; padding:6px"></div>
     @if (state == "failed")
     {
@@ -20,8 +22,10 @@
 </div>
 
 @code {
-    /// <summary>Name of the LXC container the shell runs in; null for a shell on the NAS itself.</summary>
+    /// <summary>Name of the container the shell runs in; null for a shell on the NAS itself.</summary>
     [Parameter] public string? Container { get; set; }
+    /// <summary>The container is a Docker one, not an LXC one.</summary>
+    [Parameter] public bool Docker { get; set; }
 
     readonly string session = Guid.NewGuid().ToString("N"); // several terminals can be open in the same page
     ElementReference screen;
@@ -43,7 +47,7 @@
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./terminal.js");
             var uri = new Uri(Nav.BaseUri);
             var url = (uri.Scheme == "https" ? "wss://" : "ws://") + uri.Authority
-                + (Container is null ? "/terminal-ws" : "/lxc-terminal-ws/" + Uri.EscapeDataString(Container));
+                + (Container is null ? "/terminal-ws" : (Docker ? "/docker-terminal-ws/" : "/lxc-terminal-ws/") + Uri.EscapeDataString(Container));
             state = await module.InvokeAsync<string>("connect", session, screen, url);
         }
         catch (JSException) { state = "failed"; }

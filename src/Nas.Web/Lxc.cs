@@ -94,6 +94,28 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), "LXC export or restore cancelled", job.Name);
     }
 
+    static string ImageName(string distribution, string release, bool privileged) =>
+        $"{distribution} {release} ({(privileged ? "privileged" : "unprivileged")})";
+
+    public async Task DownloadImageAsync(LxcImageRequest r)
+    {
+        if (!LxcRules.IsImage(r.Distribution, r.Release)) throw new AgentException(Msg.F("Choose a distribution and a version."));
+        await agent.DownloadLxcImageAsync(r);
+        await repo.AuditAsync(await ActorAsync(), "LXC image downloaded", ImageName(r.Distribution, r.Release, r.Privileged));
+    }
+
+    public async Task DeleteImageAsync(LxcCachedImage image)
+    {
+        await agent.DeleteLxcImageAsync(image.Distribution, image.Release, image.Privileged);
+        await repo.AuditAsync(await ActorAsync(), "LXC image deleted", ImageName(image.Distribution, image.Release, image.Privileged));
+    }
+
+    public async Task DeleteAllImagesAsync()
+    {
+        await agent.DeleteAllLxcImagesAsync();
+        await repo.AuditAsync(await ActorAsync(), "All LXC images deleted", "");
+    }
+
     public async Task CreateAsync(CreateLxcRequest r)
     {
         if (LxcRules.ValidateCreate(r) is { } e) throw new AgentException(e);

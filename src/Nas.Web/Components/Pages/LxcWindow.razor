@@ -1,21 +1,43 @@
-@* "LXC containers" window: the list, the page of a container and its terminal follow one another without leaving the window. *@
+@* "LXC containers" window: a side bar with the containers and the images. In the containers section, the list, the page of a
+   container and its terminal follow one another without leaving the window. *@
 <CascadingValue Value="nav" IsFixed="true">
-    <div class="desk-body" style="height:100%">
-        @if (container is not null)
-        {
-            <DynamicComponent @key="@((terminal ? "terminal:" : "detail:") + container)" Type="@(terminal ? typeof(LxcTerminal) : typeof(LxcContainerPage))" Parameters="@(new Dictionary<string, object> { ["Name"] = container })" />
-        }
-        else
-        {
-            <DynamicComponent @key="@("list")" Type="typeof(LxcContainers)" />
-        }
+    <div class="dockwin">
+        <nav class="dockwin-nav" aria-label="@L["LXC containers"]">
+            <button type="button" class="dockwin-item @(!showImages ? "active" : null)" title="@L["Containers"]" @onclick="() => Show(images: false)">
+                <MudIcon Icon="@Icons.Material.Filled.Inventory2" />
+                <span class="dockwin-label">@L["Containers"]</span>
+            </button>
+            <button type="button" class="dockwin-item @(showImages ? "active" : null)" title="@L["Images"]" @onclick="() => Show(images: true)">
+                <MudIcon Icon="@Icons.Material.Filled.Album" />
+                <span class="dockwin-label">@L["Images"]</span>
+            </button>
+        </nav>
+        <div class="desk-body dockwin-body">
+            @if (showImages)
+            {
+                <DynamicComponent @key="@("images")" Type="typeof(LxcImages)" />
+            }
+            else if (container is not null)
+            {
+                <DynamicComponent @key="@((terminal ? "terminal:" : "detail:") + container)" Type="@(terminal ? typeof(LxcTerminal) : typeof(LxcContainerPage))" Parameters="@(new Dictionary<string, object> { ["Name"] = container })" />
+            }
+            else
+            {
+                <DynamicComponent @key="@("list")" Type="typeof(LxcContainers)" />
+            }
+        </div>
     </div>
 </CascadingValue>
 
+<SideNavStyle />
+
 @code {
     string? container;
-    bool terminal;
+    bool terminal, showImages;
     LxcNav nav = default!;
 
-    protected override void OnInitialized() => nav = new LxcNav((name, shell) => { (container, terminal) = (name, shell); StateHasChanged(); });
+    protected override void OnInitialized() => nav = new LxcNav((name, shell) => { (container, terminal, showImages) = (name, shell, false); StateHasChanged(); });
+
+    // "Containers" goes back to the list, from the page of a container too.
+    void Show(bool images) => (container, terminal, showImages) = (null, false, images);
 }

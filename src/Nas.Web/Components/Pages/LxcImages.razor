@@ -1,0 +1,176 @@
+@page "/lxc/images"
+@inherits AutoRefreshBase
+@inject AgentClient Agent
+@inject LxcOperations Ops
+@inject IDialogService Dialogs
+@inject ISnackbar Snack
+
+@if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["Images"]</MudText> }
+
+@if (error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">@error</MudAlert>
+}
+else if (status is { State: LxcHostState.Unsupported })
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@L["Containers are not supported on this processor architecture."]</MudAlert>
+}
+else if (status is { State: LxcHostState.NotInstalled })
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@L["LXC is not installed on this NAS. Run the UrsaNAS installer again on the NAS: it installs and sets up LXC."]</MudAlert>
+}
+else if (status is not null)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@L["The NAS keeps a copy of each image it downloads and creates the next containers from it. Privileged and unprivileged containers each have their own copies. Containers have their own files: updating or deleting a copy changes no container."]</MudAlert>
+    <MudStack Row="true" Wrap="Wrap.Wrap" Class="mb-4">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CloudDownload" OnClick="Download" Disabled="busy">@L["Download an image"]</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="DeleteAll" Disabled="@(busy || images.Count == 0)">@L["Delete all images"]</MudButton>
+    </MudStack>
+
+    @if (catalogError is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-4">@catalogError @L["Newer versions cannot be looked for."]</MudAlert>
+    }
+    @if (updating is not null)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-4">@L["Updating {0}… This can take a few minutes.", updating]</MudAlert>
+        <MudProgressLinear Indeterminate="true" Class="mb-4" />
+    }
+
+    <MudTable Items="images" Class="desk-grow" Hover="true" Dense="true" Loading="@(!loaded)">
+        <HeaderContent>
+            <MudTh>@L["Image"]</MudTh><MudTh>@L["Used by"]</MudTh><MudTh>@L["Size"]</MudTh><MudTh>@L["Image date"]</MudTh><MudTh>@L["Cache expires"]</MudTh><MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd>
+                <b>@Name(context)</b>
+                @if (context.IsOutdated(catalog)) { <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2">@L["Newer version available"]</MudChip> }
+            </MudTd>
+            <MudTd>@(context.Privileged ? L["Privileged containers"] : L["Unprivileged containers"])</MudTd>
+            <MudTd Style="white-space:nowrap">@Fmt.Size(context.SizeBytes, L.Lang)</MudTd>
+            <MudTd Style="white-space:nowrap">@BuildDate(context.Build)</MudTd>
+            <MudTd Style="white-space:nowrap">
+                @if (context.Expires is not { } expires) { @("—") }
+                else if (expires < DateTimeOffset.UtcNow) { <MudChip T="string" Size="Size.Small" Color="Color.Warning">@L["Expired"]</MudChip> }
+                else { @expires.ToLocalTime().ToString("yyyy-MM-dd") }
+            </MudTd>
+            <MudTd Style="text-align:right; white-space:nowrap">
+                @* The window of a new container offers the images of the catalog only. *@
+                <RowAction Icon="@Icons.Material.Filled.Add" Title="@L["Create a container"]" Color="Color.Primary" Disabled="@(busy || !InCatalog(context))" OnClick="() => Create(context)" />
+                @if (context.IsOutdated(catalog))
+                {
+                    <RowAction Icon="@Icons.Material.Filled.SystemUpdateAlt" Title="@L["Update"]" Color="Color.Info" Disabled="busy" OnClick="() => Update(context)" />
+                }
+                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" Disabled="busy" OnClick="() => Delete(context)" />
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent><MudText Class="pa-4">@L["No images."]</MudText></NoRecordsContent>
+    </MudTable>
+}
+else
+{
+    <MudProgressCircular Indeterminate="true" />
+}
+
+@code {
+    /// <summary>True in a window of the desktop: the title is then the window's.</summary>
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+
+    LxcStatus? status;
+    IReadOnlyList<LxcCachedImage> images = [];
+    IReadOnlyList<LxcImage> catalog = [];
+    string? error, catalogError;
+    string? updating; // the image being updated
+    bool loaded, busy;
+
+    protected override async Task LoadAsync()
+    {
+        try
+        {
+            status = await Agent.GetLxcStatusAsync();
+            images = status.State == LxcHostState.Ready ? await Agent.GetLxcCachedImagesAsync() : [];
+            error = null;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+        if (status is { State: LxcHostState.Ready })
+        {
+            // Without the catalog (no Internet access), the copies of the NAS are still listed and can be deleted.
+            try { catalog = await Agent.GetLxcImagesAsync(); catalogError = null; }
+            catch (AgentException e) { catalogError = L.Translate(e.Message); }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { catalogError = L["Agent unreachable."]; }
+        }
+        loaded = true;
+    }
+
+    static string Name(LxcCachedImage i) => i.Distribution + " " + i.Release;
+
+    // "20261117_13:00" in the catalog and in the cache.
+    static string BuildDate(string? build) => build is { Length: >= 8 } ? $"{build[..4]}-{build[4..6]}-{build[6..8]}" : "—";
+
+    bool InCatalog(LxcCachedImage i) => catalog.Any(c => c.Distribution == i.Distribution && c.Release == i.Release);
+
+    async Task Download()
+    {
+        var dialog = await Dialogs.ShowAsync<LxcImageDialog>(L["Download an image"], new DialogParameters(),
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(L["Image downloaded."], Severity.Success);
+            await LoadAsync();
+        }
+    }
+
+    async Task Create(LxcCachedImage i)
+    {
+        var bridges = status?.Bridges ?? [];
+        var parameters = new DialogParameters<LxcCreateDialog>
+        {
+            { x => x.Bridges, bridges }, { x => x.Nat, status?.Nat == true }, { x => x.Image, i },
+        };
+        var dialog = await Dialogs.ShowAsync<LxcCreateDialog>(L["Create a container"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(L["Container created."], Severity.Success);
+            await LoadAsync();
+        }
+    }
+
+    async Task Update(LxcCachedImage i)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Update {0}?", Name(i)],
+            L["The latest version is downloaded and replaces this copy. Containers already created are not changed."],
+            yesText: L["Update"], cancelText: L["Cancel"]);
+        if (ok != true) return;
+        updating = Name(i);
+        await Run(() => Ops.DownloadImageAsync(new LxcImageRequest(i.Distribution, i.Release, i.Privileged)), L["Updated: {0}.", Name(i)]);
+        updating = null;
+    }
+
+    async Task Delete(LxcCachedImage i)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Delete {0}?", Name(i)],
+            L["This copy is deleted from the NAS. Containers already created keep their files; the next creation downloads the image again."],
+            yesText: L["Delete"], cancelText: L["Cancel"]);
+        if (ok == true) await Run(() => Ops.DeleteImageAsync(i), L["{0} deleted.", Name(i)]);
+    }
+
+    async Task DeleteAll()
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["Delete all images?"],
+            L["Every copy kept on the NAS is deleted. Containers already created keep their files; the next creations download their image again."],
+            yesText: L["Delete"], cancelText: L["Cancel"]);
+        if (ok == true) await Run(Ops.DeleteAllImagesAsync, L["Images deleted."]);
+    }
+
+    async Task Run(Func<Task> action, string success)
+    {
+        busy = true;
+        try { await action(); Snack.Add(success, Severity.Success); }
+        catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { Snack.Add(L["Agent unreachable."], Severity.Error); }
+        busy = false;
+        await LoadAsync();
+    }
+}

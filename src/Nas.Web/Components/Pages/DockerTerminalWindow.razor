@@ -1,0 +1,12 @@
+@page "/docker/window/{Name}"
+@layout ConsoleLayout
+
+@* The terminal of a Docker container, alone in its own browser window. *@
+<PageTitle>@L["Terminal"] · @Name</PageTitle>
+<div style="position:fixed; inset:0">
+    <TerminalView @key="Name" Container="@Name" Docker="true" />
+</div>
+
+@code {
+    [Parameter] public string Name { get; set; } = "";
+}

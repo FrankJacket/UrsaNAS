@@ -257,6 +257,40 @@ public sealed class DockerServiceTests : IDisposable
         Assert.Equal(["run", "-d", "--restart", "unless-stopped", "--name", "web", "-p", "8080:80", "-e", "TZ=UTC", "-v", "/srv/a:/data:ro", "nginx:latest"], r.Calls.Single());
     }
 
+    [Fact]
+    public void The_terminal_of_a_container_runs_a_shell_with_docker_exec()
+    {
+        var args = TerminalEndpoint.DockerShellArgs("web", "abc");
+        Assert.Equal(["exec", "-i", "-t", "-e", "TERM=xterm-256color", "-e", "URSANAS_TERMINAL=abc", "web", "/bin/sh", "-c"], args[..^1]);
+        Assert.Contains("exec bash", args[^1]);
+        Assert.EndsWith("exec sh", args[^1]);
+    }
+
+    [Fact]
+    public void Only_the_processes_of_the_closed_terminal_are_found()
+    {
+        var proc = Path.Combine(Path.GetTempPath(), "ursanas-proc-" + Guid.NewGuid().ToString("N"));
+        void Process(string name, string environment)
+        {
+            Directory.CreateDirectory(Path.Combine(proc, name));
+            File.WriteAllText(Path.Combine(proc, name, "environ"), environment);
+        }
+        try
+        {
+            Process("10", "URSANAS_TERMINAL=abc\0HOME=/root\0");
+            Process("11", "HOME=/root\0URSANAS_TERMINAL=abc\0");
+            Process("12", "URSANAS_TERMINAL=abcd\0");
+            Process("13", "OLD_URSANAS_TERMINAL=abc\0");
+            Process("14", "HOME=/root\0");
+            Process("1", "URSANAS_TERMINAL=abc\0"); // never the first process of the NAS
+            Process("self", "URSANAS_TERMINAL=abc\0");
+            Directory.CreateDirectory(Path.Combine(proc, "15")); // ended meanwhile: no file
+
+            Assert.Equal([10, 11], TerminalEndpoint.MarkedProcesses(proc, TerminalEndpoint.SessionMark("abc")).Order());
+        }
+        finally { Directory.Delete(proc, true); }
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

@@ -96,7 +96,7 @@
         if (await UserNames() is not { } users) return;
         // Seuls les jeux de données (pas la racine d'un pool) que aucun autre partage n'utilise.
         var taken = shares.Where(s => s.Dataset is not null && s.Name != existing?.Name).Select(s => s.Dataset!).ToHashSet();
-        var free = (await LoadDatasetsAsync()).Select(d => d.Name).Where(n => n.Contains('/') && !taken.Contains(n)).ToList();
+        var free = (await LoadDatasetsAsync()).Select(d => d.Name).Where(n => n.Contains('/') && !taken.Contains(n) && !LxcRules.IsStorageDataset(n)).ToList();
         var takenDisks = shares.Where(s => s.Disk is not null && s.Name != existing?.Name).Select(s => s.Disk!).ToHashSet();
         var freeDisks = new List<string>();
         var diskFs = new Dictionary<string, string?>();

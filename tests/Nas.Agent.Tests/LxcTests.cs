@@ -59,7 +59,31 @@ public class LxcRulesTests
         var images = LxcImageCatalog.Parse(
             "ubuntu;noble;amd64;default;d;p\ndebian;trixie;amd64;default;d;p\ndebian;trixie;amd64;cloud;d;p\n"
             + "debian;bookworm;arm64;default;d;p\ndebian;trixie;amd64;default;e;q\n-x;1;amd64;default;d;p\nbroken\n", "amd64");
-        Assert.Equal([new LxcImage("debian", "trixie"), new LxcImage("ubuntu", "noble")], images);
+        // The latest date of an image is kept.
+        Assert.Equal([new LxcImage("debian", "trixie", "e"), new LxcImage("ubuntu", "noble", "d")], images);
+    }
+
+    [Fact]
+    public void A_dataset_of_the_containers_cannot_be_shared()
+    {
+        Assert.True(LxcRules.IsStorageDataset("tank/ursanas-lxc"));
+        Assert.True(LxcRules.IsStorageDataset("tank/ursanas-lxc/web"));
+        Assert.False(LxcRules.IsStorageDataset("tank/ursanas-lxc-old"));
+        Assert.False(LxcRules.IsStorageDataset("tank/photos"));
+        var share = new ShareDef("web", "", false, ["alice"], "tank/ursanas-lxc/web");
+        Assert.Contains("belongs to the LXC containers", Rules.ValidateShares([share], new HashSet<string> { "alice" }));
+        Assert.Null(Rules.ValidateShares([share with { Dataset = "tank/photos" }], new HashSet<string> { "alice" }));
+    }
+
+    [Fact]
+    public void A_copy_is_outdated_when_the_catalog_has_a_later_date()
+    {
+        var copy = new LxcCachedImage("debian", "trixie", false, 1, "20261117_05:24", null);
+        Assert.True(copy.IsOutdated([new LxcImage("debian", "trixie", "20261118_05:24")]));
+        Assert.False(copy.IsOutdated([new LxcImage("debian", "trixie", "20261117_05:24")]));
+        Assert.False(copy.IsOutdated([new LxcImage("debian", "bookworm", "20261201_05:24")]));
+        Assert.False(copy.IsOutdated([new LxcImage("debian", "trixie")]));
+        Assert.False((copy with { Build = null }).IsOutdated([new LxcImage("debian", "trixie", "20261118_05:24")]));
     }
 
     [Fact]
@@ -447,6 +471,7 @@ public partial class LxcServiceTests : IDisposable
             ["Lxc:SubGid"] = SubGid,
             ["Lxc:UnitDir"] = _dir + "/units",
             ["Lxc:CacheDir"] = _dir + "/image-cache",
+            ["Lxc:SystemCacheDir"] = _dir + "/system-cache",
             ["Lxc:RunDir"] = _dir + "/run",
             ["Lxc:CheckCommand"] = "/opt/Nas.Agent lxc-check",
             ["Backup:MountInfo"] = _dir + "/mountinfo",
@@ -474,6 +499,13 @@ public partial class LxcServiceTests : IDisposable
             case "lxc-info": return new(0, c.Args.Contains("-sH") ? _state + "\n" : "10.0.3.5\n", "");
             case "ovs-vsctl": return new(1, "", "");
             case "lxc-cgroup": return new(0, c.Args[^1] switch { "cpu.stat" => "usage_usec 4200\n", "memory.current" => "5000\n", _ => "inactive_file 1000\n" }, "");
+            case "sh" when c.Args.Contains("lxc-create") && c.Args.Contains("-P"):
+                var download = c.Args.ToList();
+                _createdConfig = File.ReadAllText(download[download.IndexOf("-f") + 1]);
+                if (_createFails) return new(1, "", "download failed");
+                var staging = download.First(a => a.StartsWith("LXC_CACHE_PATH=", StringComparison.Ordinal))["LXC_CACHE_PATH=".Length..];
+                Copy(staging, download[download.IndexOf("-d") + 1], download[download.IndexOf("-r") + 1], "20261120_00:00");
+                return new(0, "", "");
             case "sh" when c.Args.Contains("lxc-create"):
                 var args = c.Args.ToList();
                 _createdConfig = File.ReadAllText(args[args.IndexOf("-f") + 1]);
@@ -493,6 +525,102 @@ public partial class LxcServiceTests : IDisposable
             case "systemctl" when c.Args[0] == "is-enabled": return _unitEnabled ? new(0, "enabled\n", "") : new(1, "disabled\n", "");
             default: return new(0, "", "");
         }
+    }
+
+    string SystemCache => _dir + "/system-cache";
+    string OwnCache => _dir + "/image-cache";
+
+    static string Copy(string cache, string distribution, string release, string build = "20261117_13:00")
+    {
+        var folder = $"{cache}/download/{distribution}/{release}/amd64/default";
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(folder + "/rootfs.tar.xz", "1234567890");
+        File.WriteAllText(folder + "/build_id", build + "\n");
+        File.WriteAllText(folder + "/expiry", "1797571632\n");
+        return folder;
+    }
+
+    [Fact]
+    public void The_images_of_both_caches_are_listed()
+    {
+        Copy(SystemCache, "debian", "trixie");
+        var own = Copy(OwnCache, "debian", "trixie", "not a date");
+        File.Delete(own + "/expiry");
+        Directory.CreateDirectory(OwnCache + "/download/ubuntu/noble/amd64/default"); // without its files: not an image
+
+        var images = _svc.CachedImages();
+
+        Assert.Equal([false, true], images.Select(i => i.Privileged));
+        Assert.All(images, i => Assert.Equal(("debian", "trixie"), (i.Distribution, i.Release)));
+        Assert.Null(images[0].Build);
+        Assert.Null(images[0].Expires);
+        Assert.Equal("20261117_13:00", images[1].Build);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1797571632), images[1].Expires);
+        Assert.True(images[1].SizeBytes > 10);
+    }
+
+    [Fact]
+    public void A_link_in_a_cache_is_not_followed()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Copy(_dir + "/elsewhere", "debian", "trixie");
+        Directory.CreateDirectory(OwnCache + "/download");
+        Directory.CreateSymbolicLink(OwnCache + "/download/debian", _dir + "/elsewhere/download/debian");
+
+        Assert.Empty(_svc.CachedImages());
+    }
+
+    [Fact]
+    public async Task Deleting_an_image_leaves_the_others()
+    {
+        Copy(OwnCache, "debian", "trixie");
+        Copy(OwnCache, "debian", "bookworm");
+        Copy(SystemCache, "debian", "trixie");
+
+        await _svc.DeleteImageAsync("debian", "trixie", privileged: false);
+
+        Assert.False(Directory.Exists(OwnCache + "/download/debian/trixie"));
+        Assert.True(Directory.Exists(OwnCache + "/download/debian/bookworm"));
+        Assert.True(Directory.Exists(SystemCache + "/download/debian/trixie"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteImageAsync("debian", "trixie", false));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteImageAsync("..", "trixie", false));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DeleteImageAsync("debian", "..", false));
+
+        await _svc.DeleteAllImagesAsync();
+        Assert.Empty(_svc.CachedImages());
+        Assert.True(Directory.Exists(OwnCache));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_download_replaces_the_copy_and_leaves_no_container(bool privileged)
+    {
+        var cache = privileged ? SystemCache : OwnCache;
+        Copy(cache, "debian", "trixie");
+
+        await _svc.DownloadImageAsync(new("debian", "trixie", privileged));
+
+        var image = Assert.Single(_svc.CachedImages());
+        Assert.Equal(("20261120_00:00", privileged), (image.Build, image.Privileged));
+        Assert.False(Directory.Exists(cache + "/.ursanas-download"));
+        var commands = Commands("lxc-destroy", "chown", "sh").ToList();
+        Assert.Contains(commands, x => x.StartsWith("sh ") && x.Contains("LXC_CACHE_PATH=" + cache + "/.ursanas-download/cache lxc-create -P "));
+        Assert.Contains(commands, x => x.StartsWith("lxc-destroy -P " + cache + "/.ursanas-download/lxc -n ursanas-image"));
+        Assert.Equal(privileged, !commands.Any(x => x.StartsWith("chown ")));
+        Assert.Equal(privileged, !_createdConfig.Contains("lxc.idmap"));
+    }
+
+    [Fact]
+    public async Task A_failed_download_keeps_the_copy_the_NAS_has()
+    {
+        Copy(OwnCache, "debian", "trixie");
+        _createFails = true;
+
+        await Assert.ThrowsAsync<OperationException>(() => _svc.DownloadImageAsync(new("debian", "trixie", false)));
+
+        Assert.Equal("20261117_13:00", Assert.Single(_svc.CachedImages()).Build);
+        Assert.False(Directory.Exists(OwnCache + "/.ursanas-download"));
     }
 
     void Existing(string name, params string[] config)

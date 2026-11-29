@@ -35,8 +35,8 @@ public sealed class LxcImageCatalog : ILxcImageSource
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(l => l.Split(';'))
             .Where(f => f.Length >= 4 && f[2] == architecture && f[3] == "default" && LxcRules.IsImage(f[0], f[1]))
-            .Select(f => new LxcImage(f[0], f[1]))
-            .Distinct()
+            .GroupBy(f => (Distribution: f[0], Release: f[1]))
+            .Select(g => new LxcImage(g.Key.Distribution, g.Key.Release, g.Max(f => f.Length > 4 ? f[4] : null)))
             .OrderBy(i => i.Distribution, StringComparer.Ordinal).ThenBy(i => i.Release, StringComparer.Ordinal)
             .ToList();
 }
