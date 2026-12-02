@@ -231,6 +231,25 @@ public class ProtocolServiceTests : IDisposable
         _run.Handler = null;
         await _svc.SetServiceAsync("ftp", true);
         Assert.Contains(_run.Calls, c => c.File == "systemctl" && c.Args.SequenceEqual(["enable", "--now", "vsftpd"]));
+        Assert.DoesNotContain(_run.Calls, c => c.Args.Contains("wsdd2"));
+    }
+
+    [Fact]
+    public async Task L_annonce_aux_ordinateurs_Windows_suit_le_partage_de_fichiers()
+    {
+        await _svc.SetServiceAsync("smb", false);
+        Assert.Contains(_run.Calls, c => c.File == "systemctl" && c.Args.SequenceEqual(["disable", "--now", "smbd"]));
+        Assert.Contains(_run.Calls, c => c.File == "systemctl" && c.Args.SequenceEqual(["disable", "--now", "wsdd2"]));
+        await _svc.SetServiceAsync("smb", true);
+        Assert.Contains(_run.Calls, c => c.File == "systemctl" && c.Args.SequenceEqual(["enable", "--now", "wsdd2"]));
+    }
+
+    [Fact]
+    public async Task Sans_wsdd2_ou_s_il_echoue_le_partage_change_quand_meme()
+    {
+        _run.Handler = c => c.File == "systemctl" && c.Args.Contains("wsdd2") ? new(1, "", "not found") : new(0, "", "");
+        await _svc.SetServiceAsync("smb", true);
+        Assert.Contains(_run.Calls, c => c.File == "systemctl" && c.Args.SequenceEqual(["enable", "--now", "smbd"]));
     }
 }
 

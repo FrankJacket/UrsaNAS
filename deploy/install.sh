@@ -131,6 +131,15 @@ apt_install ca-certificates curl openssl acl samba smbclient smartmontools xfspr
   cifs-utils nfs-common nfs-kernel-server vsftpd fuse3 || warn "some packages are missing: the matching features will be unavailable"
 for u in $OFF_UNITS; do systemctl disable --now "$u" >/dev/null 2>&1 || true; done
 
+# wsdd2 announces the NAS to the Windows computers (WS-Discovery): without it, it is missing from their Network window.
+# It follows file sharing: running when smbd is switched on, stopped when it is off.
+if apt_install wsdd2; then
+  if systemctl is-enabled --quiet smbd 2>/dev/null; then systemctl enable --now wsdd2 >/dev/null 2>&1 || warn "wsdd2 could not be started"
+  else systemctl disable --now wsdd2 >/dev/null 2>&1 || true; fi
+else
+  warn "wsdd2 is missing: the NAS will not appear in the Network window of Windows (its shares can still be opened by name or address)"
+fi
+
 # ---------------------------------------------------------------- ZFS (pools and datasets)
 if [ "$WITH_ZFS" -eq 1 ] && ! command -v zpool >/dev/null 2>&1; then
   say "Installing ZFS (this can take several minutes)"

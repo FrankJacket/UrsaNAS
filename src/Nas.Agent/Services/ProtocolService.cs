@@ -116,7 +116,17 @@ public sealed class ProtocolService(ICommandRunner run, IConfiguration cfg)
         if ((await run.RunAsync("systemctl", ["cat", svc.Unit + ".service"], ct: ct)).ExitCode != 0)
             throw new OperationException(Msg.F("{0} is not installed on this server.", name.ToUpperInvariant()));
         Check(await run.RunAsync("systemctl", [enabled ? "enable" : "disable", "--now", svc.Unit], ct: ct), "Changing the service");
+        // The announcement follows file sharing: a NAS that shares nothing is not announced to the Windows computers. It is not
+        // essential, so a failure here does not undo the change.
+        if (name == "smb" && (await run.RunAsync("systemctl", ["cat", AnnounceUnit + ".service"], ct: ct)).ExitCode == 0)
+            await run.RunAsync("systemctl", [enabled ? "enable" : "disable", "--now", AnnounceUnit], ct: ct);
     }
+
+    /// <summary>
+    /// wsdd2 answers the WS-Discovery of Windows 10 and 11, which no longer find servers by NetBIOS (nmbd): without it, the NAS
+    /// does not appear in the Network window of Windows, although its shares can be opened by typing its name or address.
+    /// </summary>
+    public const string AnnounceUnit = "wsdd2";
 
     // ---- Partages
 
