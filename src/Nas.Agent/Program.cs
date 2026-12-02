@@ -346,6 +346,11 @@ public partial class Program
         app.MapGet("/lxc/containers/{name}", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.DetailAsync(name, ct))));
         app.MapPut("/lxc/containers/{name}/settings", (string name, LxcSettings s, LxcService l) =>
             Read(async () => { await l.SaveSettingsAsync(name, s); return Results.NoContent(); }));
+        // "bridge" empty: the private network.
+        app.MapGet("/lxc/network", (string? bridge, LxcService l, CancellationToken ct) => Read(async () => await l.NetworkOfAsync(bridge ?? "", ct) is { } n ? Results.Ok(n) : Results.NoContent()));
+        app.MapGet("/lxc/containers/{name}/ip",(string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.IpAsync(name, ct))));
+        app.MapPut("/lxc/containers/{name}/ip", (string name, SetLxcIpRequest r, LxcService l) =>
+            Read(async () => { await l.SetIpAsync(name, r); return Results.NoContent(); }));
         app.MapGet("/lxc/containers/{name}/snapshots", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.SnapshotsAsync(name, ct))));
         app.MapPost("/lxc/containers/{name}/snapshots", (string name, CreateLxcSnapshotRequest r, LxcService l) =>
             Read(async () => { await l.CreateSnapshotAsync(name, r.Name); return Results.NoContent(); }));

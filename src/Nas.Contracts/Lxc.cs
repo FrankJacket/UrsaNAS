@@ -59,6 +59,21 @@ public sealed record LxcSettings(bool Autostart, int? MemoryMb, int? Cpus, strin
 /// <param name="Mac">Address of the network card, kept when the network changes.</param>
 public sealed record LxcDetail(LxcContainer Container, bool Managed, LxcSettings Settings, string? Mac, int HostCpus, int HostMemoryMb);
 
+/// <summary>How the first network card of a container gets its IPv4 address.</summary>
+/// <param name="Supported">UrsaNAS knows the network files of this system. Otherwise the address is set inside the container.</param>
+/// <param name="Manual">The address is fixed (written by UrsaNAS); otherwise it comes from DHCP.</param>
+/// <param name="Domain">The domain a short name is completed with ("papageno" becomes "papageno.home.lan"); DHCP gives it, a fixed address needs it written.</param>
+public sealed record LxcIp(bool Supported, bool Manual, string? Address, int? Prefix, string? Gateway, IReadOnlyList<string> Dns, string? Domain = null);
+
+/// <summary>The IPv4 network a container card is connected to, as the NAS sees it: what a fixed address should fit in.</summary>
+/// <param name="HostAddress">The address of the NAS on this network (the bridge's own address).</param>
+/// <param name="Gateway">The router of this network, when the NAS uses it as its own default route; for the private network, the NAS itself.</param>
+/// <param name="Domain">The search domain of the NAS, when this network is a bridge of the local network.</param>
+public sealed record LxcIpNetwork(string HostAddress, int Prefix, string? Gateway, string? Domain = null);
+
+/// <summary>The new way for a stopped container to get its address. Address, prefix, gateway and DNS servers only count when <c>Manual</c>.</summary>
+public sealed record SetLxcIpRequest(bool Manual, string? Address, int? Prefix, string? Gateway, IReadOnlyList<string>? Dns, string? Domain = null);
+
 /// <summary>A snapshot of the files of a container kept in its own ZFS dataset.</summary>
 /// <param name="UsedBytes">Space only this snapshot holds.</param>
 /// <param name="Held">Protected by "zfs hold": it cannot be destroyed.</param>
@@ -201,6 +216,76 @@ public static class LxcRules
     public static double? CpuPercent(LxcStats? before, LxcStats now) =>
         before is null || now.SampleMilliseconds <= before.SampleMilliseconds || now.CpuMicroseconds < before.CpuMicroseconds
             ? null : (now.CpuMicroseconds - before.CpuMicroseconds) / 10.0 / (now.SampleMilliseconds - before.SampleMilliseconds);
+
+    public const int MaxDnsServers = 3;
+
+    /// <summary>Four numbers from 0 to 255 written plainly ("192.168.1.50"): no short forms, no leading zeros.</summary>
+    public static bool TryIpv4(string? text, out uint address)
+    {
+        address = 0;
+        if (text is not { Length: >= 7 and <= 15 }) return false;
+        var parts = text.Split('.');
+        if (parts.Length != 4) return false;
+        foreach (var part in parts)
+        {
+            if (part.Length is 0 or > 3 || !part.All(char.IsAsciiDigit) || part.Length > 1 && part[0] == '0' || int.Parse(part) > 255) return false;
+            address = address << 8 | uint.Parse(part);
+        }
+        return true;
+    }
+
+    // An address a machine can have: not 0.x.x.x, not loopback, not multicast or reserved (224 and above).
+    static bool IsUnicast(uint a) => a >> 24 is not (0 or 127) && a >> 24 < 224;
+
+    static uint Mask(int prefix) => uint.MaxValue << (32 - prefix);
+
+    /// <summary>Why a fixed IPv4 setting is refused; null when it is fine (always, for DHCP).</summary>
+    public static string? ValidateIp(SetLxcIpRequest r)
+    {
+        if (!r.Manual) return null;
+        if (!TryIpv4(r.Address, out var address) || !IsUnicast(address)) return Msg.F("Invalid IP address: four numbers from 0 to 255 are expected, such as 192.168.1.50.");
+        if (r.Prefix is not (>= 1 and <= 30)) return Msg.F("Invalid prefix length: a number from 1 to 30 is expected (24 means 255.255.255.0).");
+        var mask = Mask(r.Prefix.Value);
+        if ((address & ~mask) == 0 || (address | mask) == uint.MaxValue) return Msg.F("This address is the address of the network or its broadcast address: choose another one.");
+        if (!string.IsNullOrEmpty(r.Gateway))
+        {
+            if (!TryIpv4(r.Gateway, out var gateway) || !IsUnicast(gateway)) return Msg.F("Invalid gateway: four numbers from 0 to 255 are expected, such as 192.168.1.1.");
+            if ((gateway & mask) != (address & mask) || gateway == address || (gateway & ~mask) == 0 || (gateway | mask) == uint.MaxValue)
+                return Msg.F("The gateway must be another address of the same network.");
+        }
+        var dns = r.Dns ?? [];
+        if (dns.Count > MaxDnsServers) return Msg.F("At most {0} DNS servers.", MaxDnsServers);
+        foreach (var server in dns)
+            if (!TryIpv4(server, out var a) || !IsUnicast(a)) return Msg.F("Invalid DNS server: four numbers from 0 to 255 are expected, such as 192.168.1.1.");
+        if (dns.Distinct().Count() != dns.Count) return Msg.F("A DNS server is listed twice.");
+        return string.IsNullOrEmpty(r.Domain) || IsDomain(r.Domain) ? null : Msg.F("Invalid search domain: names separated by dots are expected, such as home.lan.");
+    }
+
+    static readonly Regex DomainName = new(@"\A(?=.{1,253}\z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z", RegexOptions.CultureInvariant);
+
+    /// <summary>A domain name written plainly: letters, digits and hyphens, separated by dots. It is written in files, so nothing else passes.</summary>
+    public static bool IsDomain(string? text) => text is not null && DomainName.IsMatch(text);
+
+    /// <summary>
+    /// Whether an address is on the network. Null when there is nothing to compare: the address is not complete yet or the network
+    /// is not known. The prefix is the one the form shows, else the network's own.
+    /// </summary>
+    public static bool? InNetwork(string? address, int? prefix, LxcIpNetwork? network)
+    {
+        if (network is null || !TryIpv4(address?.Trim(), out var a) || !TryIpv4(network.HostAddress, out var host)) return null;
+        var length = prefix is >= 1 and <= 30 ? prefix.Value : network.Prefix;
+        if (length is < 1 or > 30) return null;
+        var mask = Mask(length);
+        return (a & mask) == (host & mask);
+    }
+
+    /// <summary>The network in the usual way, "192.168.84.0/24".</summary>
+    public static string Subnet(LxcIpNetwork network)
+    {
+        if (!TryIpv4(network.HostAddress, out var host) || network.Prefix is < 1 or > 30) return network.HostAddress + "/" + network.Prefix;
+        var start = host & Mask(network.Prefix);
+        return $"{start >> 24}.{start >> 16 & 255}.{start >> 8 & 255}.{start & 255}/{network.Prefix}";
+    }
 
     public static string? ValidateSettings(LxcSettings s)
     {

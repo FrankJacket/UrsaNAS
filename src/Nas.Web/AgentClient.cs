@@ -382,6 +382,24 @@ public class AgentClient(HttpClient http)
     public async Task SaveLxcSettingsAsync(string name, LxcSettings s, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PutAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/settings", s, ct), ct);
 
+    public async Task<LxcIp> GetLxcIpAsync(string name, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync($"lxc/containers/{Uri.EscapeDataString(name)}/ip", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<LxcIp>(ct) ?? throw new AgentException(Msg.F("The container “{0}” does not exist.", name));
+    }
+
+    /// <summary>The network of a bridge ("" for the private network); null when the NAS has no address on it.</summary>
+    public async Task<LxcIpNetwork?> GetLxcNetworkAsync(string bridge, CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync($"lxc/network?bridge={Uri.EscapeDataString(bridge)}", ct);
+        await EnsureOkAsync(r, ct);
+        return r.StatusCode == System.Net.HttpStatusCode.NoContent ? null : await r.Content.ReadFromJsonAsync<LxcIpNetwork>(ct);
+    }
+
+    public async Task SaveLxcIpAsync(string name, SetLxcIpRequest r, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PutAsJsonAsync($"lxc/containers/{Uri.EscapeDataString(name)}/ip", r, ct), ct);
+
     static string LxcFolderUrl(string name) => $"lxc/containers/{Uri.EscapeDataString(name)}/folders";
 
     public Task<IReadOnlyList<LxcFolder>> GetLxcFoldersAsync(string name, CancellationToken ct = default) => GetListAsync<LxcFolder>(LxcFolderUrl(name), ct);

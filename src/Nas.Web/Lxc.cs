@@ -30,6 +30,14 @@ public class LxcOperations(AgentClient agent, Repo repo, AuthenticationStateProv
         await repo.AuditAsync(await ActorAsync(), "LXC container settings changed", name);
     }
 
+    public async Task SaveIpAsync(string name, SetLxcIpRequest r)
+    {
+        if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateIp(r)) is { } e) throw new AgentException(e);
+        await agent.SaveLxcIpAsync(name, r);
+        await repo.AuditAsync(await ActorAsync(), "LXC container IP address changed",
+            name + ": " + (r.Manual ? $"{r.Address}/{r.Prefix}, gateway {(string.IsNullOrEmpty(r.Gateway) ? "none" : r.Gateway)}, DNS {string.Join(", ", r.Dns ?? [])}, domain {(string.IsNullOrEmpty(r.Domain) ? "none" : r.Domain)}" : "DHCP"));
+    }
+
     public async Task AddFolderAsync(string name, AddLxcFolderRequest r)
     {
         if ((LxcRules.ValidateName(name) ?? LxcRules.ValidateFolder(r)) is { } e) throw new AgentException(e);

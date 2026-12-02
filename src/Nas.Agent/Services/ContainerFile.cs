@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -49,6 +50,107 @@ public static class ContainerFile
         var buffer = new byte[256]; // struct statx, the same on every architecture
         if (Statx((int)fd, "", AT_EMPTY_PATH, STATX_INO, buffer) != 0) return null;
         return (BitConverter.ToUInt32(buffer, 136), BitConverter.ToUInt32(buffer, 140), BitConverter.ToUInt64(buffer, 32));
+    }
+
+    /// <summary>Written next to a file the first time it is replaced, and put back later.</summary>
+    public const string OriginalSuffix = ".ursanas-orig";
+
+    const int O_WRONLY = 0x1, O_CREAT = 0x40, O_EXCL = 0x80;
+    const int AT_SYMLINK_NOFOLLOW = 0x100;
+    const uint STATX_UID_GID = 0x18;
+
+    [DllImport("libc", EntryPoint = "fchown", SetLastError = true)] static extern int Fchown(int fd, uint uid, uint gid);
+    [DllImport("libc", EntryPoint = "fchmod", SetLastError = true)] static extern int Fchmod(int fd, uint mode);
+    [DllImport("libc", EntryPoint = "renameat", SetLastError = true)] static extern int RenameAt(int oldDir, string oldPath, int newDir, string newPath);
+    [DllImport("libc", EntryPoint = "linkat", SetLastError = true)] static extern int LinkAt(int oldDir, string oldPath, int newDir, string newPath, int flags);
+    [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)] static extern int UnlinkAt(int dir, string path, int flags);
+
+    static IOException Failure(string what) => new(what + ": " + new Win32Exception(Marshal.GetLastPInvokeError()).Message);
+
+    static (string Folder, string Name) SplitPath(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        var name = path[(slash + 1)..];
+        if (slash <= 0 || name.Length == 0 || name is "." or "..") throw new ArgumentException("A file in a folder is expected.", nameof(path));
+        return (path[..slash], name);
+    }
+
+    /// <summary>The folder inside the container, as an open directory the next calls are relative to. Links lead nowhere but inside.</summary>
+    static SafeFileHandle OpenFolder(string root, string folder)
+    {
+        using var top = new SafeFileHandle(Open(root, O_PATH | O_CLOEXEC), ownsHandle: true);
+        if (top.IsInvalid) throw Failure("The files of the container cannot be reached");
+        var how = new OpenHow { Flags = O_PATH | O_CLOEXEC, Resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS };
+        var fd = OpenAt2(SysOpenAt2, (int)top.DangerousGetHandle(), folder, ref how, (nuint)Marshal.SizeOf<OpenHow>());
+        if (fd < 0) throw Failure("The folder " + folder + " cannot be reached in the container");
+        return new SafeFileHandle((nint)fd, ownsHandle: true);
+    }
+
+    /// <summary>The owner of an existing file, not following a link; null when there is none.</summary>
+    static (uint Uid, uint Gid)? OwnerOf(int dir, string name)
+    {
+        var buffer = new byte[256];
+        if (Statx(dir, name, name.Length == 0 ? AT_EMPTY_PATH : AT_SYMLINK_NOFOLLOW, STATX_UID_GID, buffer) != 0) return null;
+        return (BitConverter.ToUInt32(buffer, 20), BitConverter.ToUInt32(buffer, 24));
+    }
+
+    /// <summary>
+    /// Replaces a file of the container at once: the new content is written beside it and renamed over it, so that the
+    /// container never sees half a file. The new file belongs to the owner of the old one (or of its folder). With
+    /// <paramref name="keepOriginal"/>, the old file is first kept as <c>name.ursanas-orig</c>, unless one is already there.
+    /// </summary>
+    public static void Replace(string root, string path, byte[] content, int mode, bool keepOriginal)
+    {
+        var (folder, name) = SplitPath(path);
+        if (!OperatingSystem.IsLinux())
+        {
+            // The fake mode of a Windows machine, on files it wrote itself.
+            var file = root + "/" + path;
+            if (keepOriginal && File.Exists(file) && !File.Exists(file + OriginalSuffix)) File.Copy(file, file + OriginalSuffix);
+            File.WriteAllBytes(file, content);
+            return;
+        }
+        using var dir = OpenFolder(root, folder);
+        var dirfd = (int)dir.DangerousGetHandle();
+        var (uid, gid) = OwnerOf(dirfd, name) ?? OwnerOf(dirfd, "") ?? throw Failure("The owner of the folder is unknown");
+        var temp = "." + name + ".ursanas-" + Guid.NewGuid().ToString("N")[..8];
+        // O_CREAT | O_EXCL never follows a link, and nothing in the path may be one.
+        var how = new OpenHow { Flags = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, Mode = 0x180, Resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS };
+        var fd = OpenAt2(SysOpenAt2, dirfd, temp, ref how, (nuint)Marshal.SizeOf<OpenHow>());
+        if (fd < 0) throw Failure("The file " + name + " cannot be written");
+        using var handle = new SafeFileHandle((nint)fd, ownsHandle: true);
+        var renamed = false;
+        try
+        {
+            RandomAccess.Write(handle, content, 0);
+            RandomAccess.FlushToDisk(handle);
+            if (Fchown((int)fd, uid, gid) != 0) throw Failure("The owner of " + name + " cannot be set");
+            if (Fchmod((int)fd, (uint)mode) != 0) throw Failure("The permissions of " + name + " cannot be set");
+            if (keepOriginal && OwnerOf(dirfd, name) is not null && OwnerOf(dirfd, name + OriginalSuffix) is null
+                && LinkAt(dirfd, name, dirfd, name + OriginalSuffix, 0) != 0)
+                throw Failure("The original " + name + " cannot be kept");
+            if (RenameAt(dirfd, temp, dirfd, name) != 0) throw Failure("The file " + name + " cannot be replaced");
+            renamed = true;
+        }
+        finally { if (!renamed) UnlinkAt(dirfd, temp, 0); }
+    }
+
+    /// <summary>Puts back the file kept by <see cref="Replace"/>; false when none was kept.</summary>
+    public static bool RestoreOriginal(string root, string path)
+    {
+        var (folder, name) = SplitPath(path);
+        if (!OperatingSystem.IsLinux())
+        {
+            var file = root + "/" + path;
+            if (!File.Exists(file + OriginalSuffix)) return false;
+            File.Move(file + OriginalSuffix, file, true);
+            return true;
+        }
+        using var dir = OpenFolder(root, folder);
+        var dirfd = (int)dir.DangerousGetHandle();
+        if (OwnerOf(dirfd, name + OriginalSuffix) is null) return false;
+        if (RenameAt(dirfd, name + OriginalSuffix, dirfd, name) != 0) throw Failure("The original " + name + " cannot be put back");
+        return true;
     }
 
     /// <summary>The beginning of the file, at most <paramref name="max"/> bytes; null when there is no such ordinary file.</summary>

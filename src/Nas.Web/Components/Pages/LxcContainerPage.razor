@@ -49,6 +49,7 @@
                     <tr><td>@L["Network"]</td><td>@NetText(c.Bridge)</td></tr>
                     @if (detail.Mac is not null) { <tr><td>MAC</td><td><code>@detail.Mac</code></td></tr> }
                     <tr><td>@L["Addresses"]</td><td>@foreach (var a in c.Addresses) { <div>@a</div> }</td></tr>
+                    @if (ip is { Supported: true }) { <tr><td>@L["IP address"]</td><td>@(ip.Manual ? L["Fixed: {0}", $"{ip.Address}/{ip.Prefix}"] : L["Automatic (DHCP)"])</td></tr> }
                     <tr><td>@L["Memory"]</td><td>@(detail.Settings.MemoryMb is { } mb ? Fmt.Size(mb * 1024L * 1024, L.Lang) : L["No limit"])</td></tr>
                     <tr><td>@L["Processors"]</td><td>@(detail.Settings.Cpus is { } n ? n.ToString() : L["No limit"])</td></tr>
                     <tr><td>@L["Storage location"]</td><td style="word-break:break-all">@(c.Dataset is not null ? L["ZFS dataset {0}", c.Dataset] : c.RootFs)</td></tr>
@@ -165,13 +166,41 @@
                                  HelperText="@L["Empty: no limit. The NAS has {0} processors. The limit is a share of computing time: the container still sees all of them.", detail.HostCpus]" Class="mb-2" />
                 @if (detail.Settings.Bridge is { } current)
                 {
-                    <MudSelect T="string" Value="bridge" ValueChanged="(string v) => { bridge = v; dirty = true; }" Label="@L["Network"]" Disabled="@(!Stopped || busy)"
+                    <MudSelect T="string" Value="bridge" ValueChanged="ChooseBridge" Label="@L["Network"]" Disabled="@(!Stopped || busy)"
                                HelperText="@(detail.Mac is null ? null : L["The network card keeps its address ({0}).", detail.Mac])" Class="mb-3">
                         @foreach (var choice in NetworkChoices(current))
                         {
                             <MudSelectItem T="string" Value="@choice">@NetText(choice)</MudSelectItem>
                         }
                     </MudSelect>
+                    @if (ip is { Supported: true })
+                    {
+                        <MudSelect T="bool" Value="ipManual" ValueChanged="ChooseManual" Label="@L["IP address"]" Disabled="@(!Stopped || busy)" Class="mb-2">
+                            <MudSelectItem T="bool" Value="false">@L["Automatic (DHCP)"]</MudSelectItem>
+                            <MudSelectItem T="bool" Value="true">@L["Manual"]</MudSelectItem>
+                        </MudSelect>
+                        @if (ipManual)
+                        {
+                            <MudTextField T="string" Value="ipAddress" ValueChanged="(string v) => { ipAddress = v; dirty = ipDirty = true; }" Label="@L["IPv4 address"]" Disabled="@(!Stopped || busy)"
+                                          HelperText="@(ipNetwork is null ? null : L["Network of the container: {0}", LxcRules.Subnet(ipNetwork)])" Class="mb-2" />
+                            @if (LxcRules.InNetwork(ipAddress, ipPrefix, ipNetwork) == false)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@L["This address is not on the network of the container ({0}): it will not work unless the container is connected to a network that holds it.", LxcRules.Subnet(ipNetwork!)]</MudAlert>
+                            }
+                            <MudNumericField T="int?" Value="ipPrefix" ValueChanged="(int? v) => { ipPrefix = v; dirty = ipDirty = true; }" Label="@L["Prefix length"]" Min="1" Max="30" HideSpinButtons="true" Disabled="@(!Stopped || busy)"
+                                             HelperText="@L["24 means 255.255.255.0."]" Class="mb-2" />
+                            <MudTextField T="string" Value="ipGateway" ValueChanged="(string v) => { ipGateway = v; dirty = ipDirty = true; }" Label="@L["Gateway"]" Disabled="@(!Stopped || busy)"
+                                          HelperText="@L["Empty: the container cannot reach other networks."]" Class="mb-2" />
+                            <MudTextField T="string" Value="ipDns" ValueChanged="(string v) => { ipDns = v; dirty = ipDirty = true; }" Label="@L["DNS servers"]" Disabled="@(!Stopped || busy)"
+                                          HelperText="@L["Up to three addresses, separated by commas."]" Class="mb-2" />
+                            <MudTextField T="string" Value="ipDomain" ValueChanged="(string v) => { ipDomain = v; dirty = ipDirty = true; }" Label="@L["Search domain"]" Disabled="@(!Stopped || busy)"
+                                          HelperText="@L["Completes short names: with home.lan, “printer” is looked up as printer.home.lan. Names ending in .local need it."]" Class="mb-2" />
+                        }
+                    }
+                    else if (ip is { Supported: false })
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@L["UrsaNAS does not know how this system sets its IP address: change it inside the container, in its terminal."]</MudAlert>
+                    }
                 }
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="busy" OnClick="Save" Class="mt-2">@L["Save"]</MudButton>
             }
@@ -198,6 +227,12 @@ else if (error is null)
     bool busy, dirty, autostart;
     int? memoryMb, cpus, sizeGb;
     string bridge = "";
+    LxcIp? ip;
+    bool ipManual, ipDirty;
+    string ipAddress = "", ipGateway = "", ipDns = "", ipDomain = "";
+    int? ipPrefix = 24;
+    LxcIpNetwork? ipNetwork;
+    string? ipNetworkBridge; // the bridge ipNetwork was read for
     IReadOnlyList<LxcSnapshot> snapshots = []; // oldest first
     string? snapshotError;
     IReadOnlyList<LxcFolder> folders = [];
@@ -215,12 +250,46 @@ else if (error is null)
             status = await Agent.GetLxcStatusAsync();
             detail = await Agent.GetLxcDetailAsync(Name);
             error = null;
+            if (detail.Managed) await LoadIpAsync();
             if (!dirty) ResetForm();
+            if (ipManual && ip is { Supported: true } && ipNetworkBridge != bridge) await LoadNetworkAsync();
             if (detail.Container.Dataset is not null) await LoadSnapshotsAsync();
             if (detail.Managed) await LoadFoldersAsync();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+    }
+
+    async Task LoadIpAsync()
+    {
+        try { ip = await Agent.GetLxcIpAsync(Name); }
+        catch (AgentException) { ip = null; }
+    }
+
+    // The network the form puts the container on, to suggest values for a fixed address and to warn about one that does not fit.
+    async Task LoadNetworkAsync()
+    {
+        try { ipNetwork = await Agent.GetLxcNetworkAsync(bridge); }
+        catch (AgentException) { ipNetwork = null; }
+        ipNetworkBridge = bridge;
+    }
+
+    async Task ChooseBridge(string v)
+    {
+        bridge = v;
+        dirty = true;
+        if (ipManual) await LoadNetworkAsync();
+    }
+
+    async Task ChooseManual(bool v)
+    {
+        ipManual = v;
+        dirty = ipDirty = true;
+        if (!v) return;
+        await LoadNetworkAsync();
+        // Values are only suggested for an empty form: the address itself is up to the user.
+        if (ipNetwork is not null && ipAddress.Length == 0 && ipGateway.Length == 0 && ipDns.Length == 0 && ipDomain.Length == 0)
+            (ipPrefix, ipGateway, ipDns, ipDomain) = (ipNetwork.Prefix, ipNetwork.Gateway ?? "", ipNetwork.Gateway ?? "", ipNetwork.Domain ?? "");
     }
 
     async Task LoadSnapshotsAsync()
@@ -295,7 +364,16 @@ else if (error is null)
     {
         var s = detail!.Settings;
         (autostart, memoryMb, cpus, sizeGb, bridge) = (s.Autostart, s.MemoryMb, s.Cpus, s.SizeGb, s.Bridge ?? "");
+        if (ip is not null)
+            (ipManual, ipAddress, ipPrefix, ipGateway, ipDns, ipDomain) = (ip.Manual, ip.Address ?? "", ip.Prefix ?? 24, ip.Gateway ?? "", string.Join(", ", ip.Dns), ip.Domain ?? "");
+        ipDirty = false;
     }
+
+    SetLxcIpRequest IpRequest() => ipManual
+        ? new SetLxcIpRequest(true, ipAddress.Trim(), ipPrefix, ipGateway.Trim().Length == 0 ? null : ipGateway.Trim(),
+            ipDns.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            ipDomain.Trim().Length == 0 ? null : ipDomain.Trim())
+        : new SetLxcIpRequest(false, null, null, null, null);
 
     // The current network stays in the list even if it is not available any more, so that the form shows it.
     IEnumerable<string> NetworkChoices(string current)
@@ -329,8 +407,16 @@ else if (error is null)
         var s = detail!.Settings;
         var settings = new LxcSettings(autostart, Stopped ? memoryMb : s.MemoryMb, Stopped ? cpus : s.Cpus,
             s.Bridge is null || !Stopped ? s.Bridge : bridge, detail.Container.Dataset is null ? s.SizeGb : sizeGb);
+        // The address is checked first, so that a wrong one does not leave the other settings half saved.
+        var setIp = ipDirty && Stopped && ip is { Supported: true };
+        var request = IpRequest();
         // A refused change keeps what was typed.
-        if (await Run(() => Ops.SaveSettingsAsync(Name, settings), L["Saved."])) dirty = false;
+        if (await Run(async () =>
+            {
+                if (setIp && LxcRules.ValidateIp(request) is { } invalid) throw new AgentException(invalid);
+                await Ops.SaveSettingsAsync(Name, settings);
+                if (setIp) await Ops.SaveIpAsync(Name, request);
+            }, L["Saved."])) { dirty = false; ipDirty = false; }
         await LoadAsync();
     }
 
