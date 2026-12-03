@@ -19,7 +19,7 @@
                     }
                     @foreach (var m in Disks)
                     {
-                        <MudSelectItem T="string" Value="@(DiskPrefix + m)">@(DiskNames.GetValueOrDefault(m) is { Length: > 0 } name ? L["Disk: {0}", name + " · " + m] : L["Disk: {0}", m])</MudSelectItem>
+                        <MudSelectItem T="string" Value="@(DiskPrefix + m)">@(DiskNames.GetValueOrDefault(m) is { Length: > 0 } name ? name : System.IO.Path.GetFileName(m))</MudSelectItem>
                     }
                     @if (current is null)
                     {

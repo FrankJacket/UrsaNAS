@@ -136,10 +136,7 @@
 
     string Describe(BackupTarget t)
     {
-        var parts = new List<string>();
-        if (t.Label is { Length: > 0 }) parts.Add(t.Label);
-        parts.Add(t.Dir);
-        if (t.Device is not null) parts.Add(t.Device);
+        var parts = new List<string> { t.Name };
         if (t.FileSystem is not null) parts.Add(t.FileSystem);
         if (t.TotalBytes > 0) parts.Add(L["{0} free of {1}", Fmt.Size(t.FreeBytes, L.Lang), Fmt.Size(t.TotalBytes, L.Lang)]);
         else parts.Add(L["not mounted"]);

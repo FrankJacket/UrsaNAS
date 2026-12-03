@@ -41,7 +41,7 @@
             }
             @foreach (var t in targets)
             {
-                <MudSelectItem T="string" Value="@("disk:" + t.Dir)">@L["{0} · {1} ({2} free)", t.Name, t.Dir, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("disk:" + t.Dir)">@L["{0} ({1} free)", t.Name, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
             }
         </MudSelect>
         <MudCheckBox T="bool" @bind-Value="privileged" Label="@L["Privileged container"]" Disabled="busy" Class="mt-2" />
