@@ -9,7 +9,7 @@
 @if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["Backups"]</MudText> }
 
 <MudAlert Severity="Severity.Info" Class="mb-4">
-    @L["A backup is a readable copy of your files on an external disk, not a restorable image: permissions and ACLs are not kept. Mount the disk on the NAS first (under /mnt or /media), then initialise it once for each job."]
+    @L["A backup is a readable copy of your files on an external disk, not a restorable image: permissions and ACLs are not kept. Mount the disk on the NAS first (under /storage or /media), then initialise it once for each job."]
 </MudAlert>
 
 @if (agentError is not null)

@@ -147,13 +147,20 @@ public static partial class Rules
         return null;
     }
 
-    static readonly string[] DiskRoots = ["/mnt/", "/media/", "/run/media/"];
+    static readonly string[] DiskRoots = ["/storage/", "/mnt/", "/media/", "/run/media/"];
+
+    public const string VmDiskExtension = ".qcow2";
+
+    /// <summary>The image file of a virtual machine disk: a .qcow2 file on a mounted drive.</summary>
+    public static string? ValidateVmDiskFile(string? path) =>
+        path is not null && path.EndsWith(VmDiskExtension, StringComparison.Ordinal) && ValidateShareDisk(path) is null
+            ? null : Msg.F("Choose the complete path of a disk image (a file ending in {0}) on a mounted drive.", VmDiskExtension);
 
     /// <summary>Dossier de montage d'un disque utilisé comme partage : sous /mnt, /media… comme pour les sauvegardes.</summary>
     public static string? ValidateShareDisk(string? dir) =>
         dir is not null && DiskRoots.Any(r => dir.StartsWith(r, StringComparison.Ordinal)) && dir.Length < 256
             && !dir.Split('/').Any(p => p is ".." or ".") && !dir.Any(char.IsControl) && !dir.EndsWith('/') && !dir.Contains("//")
-            ? null : Msg.F("Invalid disk folder: it must be a disk mounted under /mnt or /media.");
+            ? null : Msg.F("Invalid disk folder: it must be a disk mounted under /storage, /mnt or /media.");
 
     /// <summary>
     /// Les permissions avancées sont des attributs étendus (xattr) : ext4, XFS, Btrfs et ZFS les portent, pas exFAT, NTFS ni FAT.

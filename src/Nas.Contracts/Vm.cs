@@ -76,7 +76,10 @@ public sealed record VmConfig(string Name, string State, string Description, int
 public sealed record VmSettings(string Description, int Sockets, int Cores, string CpuType, int MemoryMb, string Bios, string Machine,
     bool SecureBoot, bool Tpm, bool Autostart, IReadOnlyList<string> BootOrder);
 
-public sealed record AddVmDiskRequest(string Bus, int SizeGb);
+/// <summary><c>ExistingFile</c> : attaches that .qcow2 file instead of creating a new disk (the size is then ignored).</summary>
+public sealed record AddVmDiskRequest(string Bus, int SizeGb, string? ExistingFile = null);
+/// <summary>Points an existing disk of the machine to another .qcow2 file (for example after moving it to another drive).</summary>
+public sealed record SetVmDiskFileRequest(string Target, string Path);
 public sealed record ResizeVmDiskRequest(string Target, int SizeGb);
 /// <summary>Branche une image au lecteur ; <c>IsoLocation</c> vide = éjecter.</summary>
 public sealed record SetVmCdromRequest(string Target, string? IsoLocation, string? IsoPath);

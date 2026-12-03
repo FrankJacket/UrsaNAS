@@ -50,6 +50,22 @@ public class VmTests : IDisposable
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
 
     [Fact]
+    public void The_folders_above_a_disk_image_are_opened_for_passage_only()
+    {
+        var root = Path.Combine(_dir, "storage").Replace((char)92, '/');
+        var drive = root + "/butter";
+        Directory.CreateDirectory(drive + "/ursanas-vm");
+        File.SetUnixFileMode(root, (UnixFileMode)0b111_111_000);
+        File.SetUnixFileMode(drive, (UnixFileMode)0b111_111_000);
+        DrivePassage.Open(drive + "/ursanas-vm/web.qcow2", [root]);
+        Assert.Equal((UnixFileMode)0b111_111_001, File.GetUnixFileMode(root));
+        Assert.Equal((UnixFileMode)0b111_111_001, File.GetUnixFileMode(drive)); // passage only: no read, no write
+        File.SetUnixFileMode(_dir, (UnixFileMode)0b111_111_000);
+        DrivePassage.Open(root + "/../x/web.qcow2", [root]); // outside the drives: untouched
+        Assert.Equal((UnixFileMode)0b111_111_000, File.GetUnixFileMode(_dir));
+    }
+
+    [Fact]
     public void Lit_les_informations_et_le_port_vnc()
     {
         var info = VmParser.Info("web", DomInfo, 5L << 30, 5902);

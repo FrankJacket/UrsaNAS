@@ -131,6 +131,7 @@
                                 <td style="word-break:break-all"><code>@folder.Target</code></td>
                                 <td>@(folder.ReadOnly ? L["Read only"] : L["Read and write"])</td>
                                 <td style="text-align:right">
+                                    <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Edit"]" Disabled="@(busy || !Stopped)" OnClick="() => EditFolder(folder)" />
                                     <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" Disabled="@(busy || !Stopped)" OnClick="() => RemoveFolder(folder)" />
                                 </td>
                             </tr>
@@ -158,12 +159,17 @@
                 <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">@L["Resources and network"]</MudText>
                 @if (!Stopped)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@L["Memory, processors and network can only be changed while the container is stopped."]</MudAlert>
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@L["Memory, processors, network and storage location can only be changed while the container is stopped."]</MudAlert>
                 }
                 <MudNumericField T="int?" Value="memoryMb" ValueChanged="(int? v) => { memoryMb = v; dirty = true; }" Label="@L["Memory limit (MB)"]" Min="LxcRules.MinMemoryMb" Max="LxcRules.MaxMemoryMb" Clearable="true" Disabled="@(!Stopped || busy)" HideSpinButtons="true"
                                  HelperText="@L["Empty: no limit; otherwise {0} MB or more. The NAS has {1}. With a limit, the container does not use swap: a program that runs out of memory is stopped.", LxcRules.MinMemoryMb, Fmt.Size(detail.HostMemoryMb * 1024L * 1024, L.Lang)]" Class="mb-2" />
                 <MudNumericField T="int?" Value="cpus" ValueChanged="(int? v) => { cpus = v; dirty = true; }" Label="@L["Processor limit"]" Min="1" Max="@(Math.Max(detail.HostCpus, detail.Settings.Cpus ?? 1))" Clearable="true" Disabled="@(!Stopped || busy)"
                                  HelperText="@L["Empty: no limit. The NAS has {0} processors. The limit is a share of computing time: the container still sees all of them.", detail.HostCpus]" Class="mb-2" />
+                @if (detail.Container.Dataset is null)
+                {
+                    <NasPathField Value="@rootFs" ValueChanged="v => { rootFs = v; dirty = true; }" Label="@L["Storage location"]" Disabled="@(!Stopped || busy)" Class="mb-3" />
+                    <MudText Typo="Typo.caption" Class="d-block mb-3">@L["Nothing is copied: move the container's files to the new folder first, then choose it here."]</MudText>
+                }
                 @if (detail.Settings.Bridge is { } current)
                 {
                     <MudSelect T="string" Value="bridge" ValueChanged="ChooseBridge" Label="@L["Network"]" Disabled="@(!Stopped || busy)"
@@ -226,7 +232,7 @@ else if (error is null)
     string? error;
     bool busy, dirty, autostart;
     int? memoryMb, cpus, sizeGb;
-    string bridge = "";
+    string bridge = "", rootFs = "";
     LxcIp? ip;
     bool ipManual, ipDirty;
     string ipAddress = "", ipGateway = "", ipDns = "", ipDomain = "";
@@ -320,6 +326,14 @@ else if (error is null)
         if (await dialog.Result is { Canceled: false }) { Snack.Add(L["Folder added to the container."], Severity.Success); await LoadAsync(); }
     }
 
+    async Task EditFolder(LxcFolder f)
+    {
+        var parameters = new DialogParameters<LxcFolderDialog> { { x => x.Container, Name }, { x => x.Existing, f } };
+        var dialog = await Dialogs.ShowAsync<LxcFolderDialog>(L["Edit a folder"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false }) { Snack.Add(L["Folder changed."], Severity.Success); await LoadAsync(); }
+    }
+
     async Task RemoveFolder(LxcFolder f)
     {
         var ok = await Dialogs.ShowMessageBoxAsync(L["Remove {0}?", f.Target], L["The container no longer reaches this folder. No file is deleted."], yesText: L["Remove"], cancelText: L["Cancel"]);
@@ -363,7 +377,7 @@ else if (error is null)
     void ResetForm()
     {
         var s = detail!.Settings;
-        (autostart, memoryMb, cpus, sizeGb, bridge) = (s.Autostart, s.MemoryMb, s.Cpus, s.SizeGb, s.Bridge ?? "");
+        (autostart, memoryMb, cpus, sizeGb, bridge, rootFs) = (s.Autostart, s.MemoryMb, s.Cpus, s.SizeGb, s.Bridge ?? "", detail.Container.RootFs);
         if (ip is not null)
             (ipManual, ipAddress, ipPrefix, ipGateway, ipDns, ipDomain) = (ip.Manual, ip.Address ?? "", ip.Prefix ?? 24, ip.Gateway ?? "", string.Join(", ", ip.Dns), ip.Domain ?? "");
         ipDirty = false;
@@ -406,7 +420,8 @@ else if (error is null)
         // What cannot be changed now is sent as it is.
         var s = detail!.Settings;
         var settings = new LxcSettings(autostart, Stopped ? memoryMb : s.MemoryMb, Stopped ? cpus : s.Cpus,
-            s.Bridge is null || !Stopped ? s.Bridge : bridge, detail.Container.Dataset is null ? s.SizeGb : sizeGb);
+            s.Bridge is null || !Stopped ? s.Bridge : bridge, detail.Container.Dataset is null ? s.SizeGb : sizeGb,
+            Stopped && detail.Container.Dataset is null && rootFs.Length > 0 && rootFs != detail.Container.RootFs ? rootFs : null);
         // The address is checked first, so that a wrong one does not leave the other settings half saved.
         var setIp = ipDirty && Stopped && ip is { Supported: true };
         var request = IpRequest();

@@ -47,6 +47,23 @@ public class VmXmlTests
     static VmSettings Settings(VmConfig c) => new(c.Description, c.Sockets, c.Cores, c.CpuType, c.MemoryMb, c.Bios, c.Machine, c.SecureBoot, c.Tpm, c.Autostart, c.BootOrder);
 
     [Fact]
+    public void A_hard_disk_can_point_to_another_file()
+    {
+        var d = VmXml.SetDiskFile(Doc(), "vda", "/storage/vm/new.qcow2");
+        Assert.Equal("/storage/vm/new.qcow2", VmXml.DiskFile(d, "vda"));
+        Assert.Throws<OperationException>(() => VmXml.SetDiskFile(Doc(), "sda", "/storage/x.qcow2")); // a CD/DVD drive
+        Assert.Throws<OperationException>(() => VmXml.SetDiskFile(Doc(), "vdz", "/storage/x.qcow2"));
+    }
+
+    [Theory]
+    [InlineData("/storage/vm/a.qcow2", true)]
+    [InlineData("/mnt/butter/ursanas-vm/Debbi.qcow2", true)]
+    [InlineData("/etc/a.qcow2", false)]
+    [InlineData("/storage/a.iso", false)]
+    [InlineData("/storage/../etc/a.qcow2", false)]
+    public void A_disk_image_is_a_qcow2_file_on_a_mounted_drive(string path, bool ok) => Assert.Equal(ok, Rules.ValidateVmDiskFile(path) is null);
+
+    [Fact]
     public void Lit_le_materiel()
     {
         var c = Read(Doc());

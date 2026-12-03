@@ -226,6 +226,16 @@ public static class VmXml
         return d;
     }
 
+    /// <summary>Points a hard disk to another file.</summary>
+    public static XDocument SetDiskFile(XDocument source, string target, string file)
+    {
+        var d = Copy(source);
+        var e = Disk(d, target);
+        if (Attr(e, "device") != "disk") throw new OperationException(Msg.F("Unknown disk."));
+        e.Element("source")?.SetAttributeValue("file", file);
+        return d;
+    }
+
     public static string? DiskFile(XDocument d, string target)
     {
         var e = Disk(d, target);

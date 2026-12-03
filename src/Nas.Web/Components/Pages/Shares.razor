@@ -27,6 +27,10 @@
             else if (context.Disk is not null)
             {
                 <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2">@L["Disk"]</MudChip>
+                @if (mountedDisks is not null && !mountedDisks.Contains(context.Disk))
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Error" Class="ml-1">@L["Folder not found: edit the share to choose the disk again"]</MudChip>
+                }
             }
         </MudTd>
         <MudTd>
@@ -54,11 +58,17 @@
     List<ShareDef> shares = new();
     Dictionary<string, string> mountpoints = new();
     bool loaded;
+    HashSet<string>? mountedDisks; // folders where a disk is mounted; null when the NAS could not say
 
     protected override async Task LoadAsync()
     {
         shares = await Repo.GetSharesAsync();
         await LoadDatasetsAsync();
+        try
+        {
+            mountedDisks = (await Agent.GetDisksAsync()).SelectMany(d => d.MountPoints.Concat(d.Partitions?.SelectMany(p => p.MountPoints) ?? [])).ToHashSet();
+        }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { mountedDisks = null; }
         loaded = true;
     }
 
@@ -101,11 +111,14 @@
         var freeDisks = new List<string>();
         var diskFs = new Dictionary<string, string?>();
         var diskNames = new Dictionary<string, string?>();
+        string? missingDisk = null;
         try
         {
             var disks = await Agent.GetDisksAsync();
             freeDisks = disks.SelectMany(d => d.MountPoints.Concat(d.Partitions?.SelectMany(p => p.MountPoints) ?? []))
                 .Where(m => Rules.ValidateShareDisk(m) is null && !takenDisks.Contains(m)).Distinct().Order().ToList();
+            // The disk this share uses now stays in the list, even if it is no longer mounted there (the disk was mounted elsewhere).
+            if (existing?.Disk is { } own && !freeDisks.Contains(own)) { freeDisks.Add(own); missingDisk = own; }
             foreach (var m in freeDisks)
             {
                 diskFs[m] = Rules.FsTypeOfMount(disks, m);
@@ -120,7 +133,7 @@
         var parameters = new DialogParameters<ShareDialog>
         {
             { x => x.Existing, existing }, { x => x.Users, users }, { x => x.Datasets, free }, { x => x.Pools, pools }, { x => x.Disks, freeDisks },
-            { x => x.DiskFs, diskFs }, { x => x.DiskNames, diskNames }, { x => x.StartTab, startTab },
+            { x => x.DiskFs, diskFs }, { x => x.DiskNames, diskNames }, { x => x.MissingDisk, missingDisk }, { x => x.StartTab, startTab },
         };
         var dialog = await Dialogs.ShowAsync<ShareDialog>(title, parameters, Options);
         if (await dialog.Result is { Canceled: false }) Snack.Add(L["Share saved."], Severity.Success);

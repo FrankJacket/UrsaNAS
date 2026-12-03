@@ -1,4 +1,5 @@
 @inject VmOperations Ops
+@inject NasPaths Paths
 
 @* Ajoute un disque, ou (si Resize est donné) agrandit un disque existant. *@
 <MudDialog>
@@ -7,21 +8,32 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        @if (Resize is null)
+        @if (ChangeFile is not null)
+        {
+            <MudText Class="mb-2">@L["Current file: {0}. The machine will use the file you choose: move or copy it there first.", ChangeFile.Source ?? "—"]</MudText>
+            <NasPathField Value="@file" ValueChanged="v => file = v" Label="@L["Disk image file (.qcow2)"]" Disabled="busy" Remotes="true"
+                          FileExtension="@Rules.VmDiskExtension" Check="CheckFile" />
+        }
+        else if (Resize is null)
         {
             <MudSelect T="string" @bind-Value="bus" Label="@L["Bus"]" Disabled="busy">
                 @foreach (var b in Rules.VmDiskBuses) { <MudSelectItem T="string" Value="@b">@BusLabel(b)</MudSelectItem> }
             </MudSelect>
+            <NasPathField Value="@file" ValueChanged="v => file = v" Label="@L["Existing disk image (.qcow2), optional"]" Disabled="busy" Class="mt-2" Remotes="true"
+                          FileExtension="@Rules.VmDiskExtension" Check="CheckFile" />
         }
         else
         {
             <MudText Class="mb-2">@L["Current size: {0} GB. A disk can only be made bigger; the system inside must then extend its partition.", Resize.SizeGb]</MudText>
         }
+        @if (ChangeFile is null && file.Length == 0)
+        {
         <MudNumericField T="int" @bind-Value="sizeGb" Label="@L["Disk (GB)"]" Min="1" HideSpinButtons="true" Disabled="busy" Class="mt-2" />
+        }
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="busy">@(busy ? L["In progress…"] : Resize is null ? L["Add"] : L["Resize"])</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || (ChangeFile is not null && file.Length == 0))">@(busy ? L["In progress…"] : ChangeFile is not null ? L["Change"] : Resize is null ? L["Add"] : L["Resize"])</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -29,6 +41,10 @@
     [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
     [Parameter, EditorRequired] public string Name { get; set; } = "";
     [Parameter] public VmDisk? Resize { get; set; }
+    /// <summary>The hard disk whose image file is replaced.</summary>
+    [Parameter] public VmDisk? ChangeFile { get; set; }
+
+    string file = "";
 
     string bus = "virtio";
     int sizeGb = 32;
@@ -40,6 +56,13 @@
         if (Resize is not null) sizeGb = (int)Resize.SizeGb + 10;
     }
 
+    /// <summary>The check of the field: a .qcow2 file in a folder of a mounted drive.</summary>
+    async Task CheckFile(string value)
+    {
+        if (Rules.ValidateVmDiskFile(value) is { } bad) throw new AgentException(bad);
+        await Paths.LocateFolderAsync(value[..value.LastIndexOf('/')], remotes: true);
+    }
+
     string BusLabel(string b) => b switch { "virtio" => "VirtIO (" + L["fastest, needs drivers on Windows"] + ")", "sata" => "SATA", _ => "SCSI" };
 
     async Task Save()
@@ -48,7 +71,8 @@
         busy = true;
         try
         {
-            if (Resize is null) await Ops.AddDiskAsync(Name, new AddVmDiskRequest(bus, sizeGb));
+            if (ChangeFile is not null) await Ops.SetDiskFileAsync(Name, new SetVmDiskFileRequest(ChangeFile.Target, file));
+            else if (Resize is null) await Ops.AddDiskAsync(Name, new AddVmDiskRequest(bus, sizeGb, file.Length > 0 ? file : null));
             else await Ops.ResizeDiskAsync(Name, new ResizeVmDiskRequest(Resize.Target, sizeGb));
             Dialog.Close(DialogResult.Ok(true));
             return;

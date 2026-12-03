@@ -53,7 +53,8 @@ public sealed record CreateLxcRequest(string Name, string Distribution, string R
 /// <param name="Autostart">Started when the NAS starts.</param>
 /// <param name="Bridge">Empty for the private LXC network (NAT), otherwise the host bridge; null when the container has no network card.</param>
 /// <param name="SizeGb">Maximum size of the container's files: only for a container UrsaNAS put in its own ZFS dataset.</param>
-public sealed record LxcSettings(bool Autostart, int? MemoryMb, int? Cpus, string? Bridge, int? SizeGb);
+/// <param name="RootFs">New folder of the container's files (a stopped container not in a ZFS dataset); null leaves it where it is. Nothing is copied: the files must already be there.</param>
+public sealed record LxcSettings(bool Autostart, int? MemoryMb, int? Cpus, string? Bridge, int? SizeGb, string? RootFs = null);
 
 /// <param name="Managed">Created by UrsaNAS. The settings of other containers are shown but never changed.</param>
 /// <param name="Mac">Address of the network card, kept when the network changes.</param>
@@ -292,6 +293,8 @@ public static class LxcRules
         if (s.MemoryMb is < MinMemoryMb or > MaxMemoryMb) return Msg.F("The memory limit must be {0} MB or more.", MinMemoryMb);
         if (s.Cpus is < 1 or > MaxCpus) return Msg.F("The processor limit must be 1 or more.");
         if (s.SizeGb is < 1 or > MaxSizeGb) return Msg.F("The maximum size must be 1 GB or more.");
+        if (s.RootFs is not null && (!s.RootFs.StartsWith('/') || s.RootFs.EndsWith('/') || s.RootFs.Length > 255 || s.RootFs.Any(char.IsControl) || s.RootFs.Split('/').Any(p => p is "." or "..")))
+            return Msg.F("The storage location must be the folder of the container's files on a mounted drive.");
         return Rules.ValidateBridge(s.Bridge);
     }
 

@@ -79,11 +79,18 @@ public sealed partial class VmService
     public Task AddDiskAsync(string name, AddVmDiskRequest r, CancellationToken ct = default)
     {
         if (!Rules.VmDiskBuses.Contains(r.Bus)) throw new OperationException(Msg.F("Unknown setting."));
-        if (r.SizeGb is < 1 or > Rules.MaxVmDiskGb) throw new OperationException(Msg.F("The disk size must be between 1 and {0} GB.", Rules.MaxVmDiskGb));
+        if (r.ExistingFile is not null && Rules.ValidateVmDiskFile(r.ExistingFile) is { } bad) throw new OperationException(bad);
+        if (r.ExistingFile is null && r.SizeGb is < 1 or > Rules.MaxVmDiskGb) throw new OperationException(Msg.F("The disk size must be between 1 and {0} GB.", Rules.MaxVmDiskGb));
         return Mutate(async () =>
         {
             await RequireStoppedAsync(name, ct);
             var doc = await DefinitionAsync(name, ct);
+            if (r.ExistingFile is not null)
+            {
+                if (!File.Exists(r.ExistingFile)) throw new OperationException(Msg.F("The file {0} does not exist.", r.ExistingFile));
+                await DefineAsync(VmXml.AddDisk(doc, r.Bus, r.ExistingFile).Doc, ct);
+                return;
+            }
             var file = Path.Combine(DiskDir, $"{name}-{Guid.NewGuid().ToString("N")[..8]}.qcow2");
             Directory.CreateDirectory(DiskDir);
             await Ok(["create", "-f", "qcow2", file, r.SizeGb.ToString(CultureInfo.InvariantCulture) + "G"], "Creating the disk", ct, QemuImg);
@@ -120,6 +127,18 @@ public sealed partial class VmService
             if (!VmXml.IsDisk(doc, r.Target) || VmXml.DiskFile(doc, r.Target) is not { } file) throw new OperationException(Msg.F("Unknown disk."));
             if (r.SizeGb <= VirtualSizeGb(file)) throw new OperationException(Msg.F("A disk can only be made bigger."));
             await Ok(["resize", file, r.SizeGb.ToString(CultureInfo.InvariantCulture) + "G"], "Resizing the disk", ct, QemuImg);
+        });
+    }
+
+    public Task SetDiskFileAsync(string name, SetVmDiskFileRequest r, CancellationToken ct = default)
+    {
+        if (!Rules.IsDiskTarget(r.Target)) throw new OperationException(Msg.F("Unknown disk."));
+        if (Rules.ValidateVmDiskFile(r.Path) is { } bad) throw new OperationException(bad);
+        return Mutate(async () =>
+        {
+            await RequireStoppedAsync(name, ct);
+            if (!File.Exists(r.Path)) throw new OperationException(Msg.F("The file {0} does not exist.", r.Path));
+            await DefineAsync(VmXml.SetDiskFile(await DefinitionAsync(name, ct), r.Target, r.Path), ct);
         });
     }
 

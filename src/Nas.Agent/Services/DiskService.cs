@@ -15,7 +15,12 @@ public sealed class DiskService(ICommandRunner run, IDiskProvider disks, IConfig
     readonly SemaphoreSlim _gate = new(1, 1);
 
     string Fstab => cfg["Disks:Fstab"] ?? "/etc/fstab";
-    string MountRoot => (cfg["Disks:MountRoot"] ?? "/mnt").TrimEnd('/');
+    /// <summary>Where UrsaNAS mounted disks before /storage became the default: those mounts keep working as they are.</summary>
+    const string LegacyRoot = "/mnt";
+    /// <summary>Disks that are not mounted at every start (a backup disk, a USB key) stay under /mnt: /storage is for permanent disks.</summary>
+    string TempMountRoot => (cfg["Disks:TempMountRoot"] ?? LegacyRoot).TrimEnd('/');
+    bool UnderMountRoots(string m) => m.StartsWith(MountRoot + "/", StringComparison.Ordinal) || m.StartsWith(TempMountRoot + "/", StringComparison.Ordinal) || m.StartsWith(LegacyRoot + "/", StringComparison.Ordinal);
+    string MountRoot => (cfg["Disks:MountRoot"] ?? "/storage").TrimEnd('/');
     string[] BinDirs => cfg["Disks:BinDirs"]?.Split(':') ?? ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
     bool NoWait => cfg.GetValue("Disks:NoWait", false);
     const string Marker = "# ursanas";
@@ -184,7 +189,7 @@ public sealed class DiskService(ICommandRunner run, IDiskProvider disks, IConfig
             if (part.Busy is not null) throw new OperationException(part.Busy);
             if (!Rules.CanRelabel(part.FsType)) throw new OperationException(Msg.F("The label of this file system cannot be changed here."));
             // Only what UrsaNAS mounted itself; the system partitions are left alone.
-            if (part.MountPoints.Any(m => !m.StartsWith(MountRoot + "/", StringComparison.Ordinal)))
+            if (part.MountPoints.Any(m => !UnderMountRoots(m)))
                 throw new OperationException(Msg.F("The label of a system partition cannot be changed here."));
             if (part.MountPoints.Count > 0 && Rules.RelabelNeedsUnmount(part.FsType))
                 throw new OperationException(Msg.F("Unmount the partition before changing its label."));
@@ -246,10 +251,13 @@ public sealed class DiskService(ICommandRunner run, IDiskProvider disks, IConfig
             var (_, part) = await PartitionAsync(r.Partition, ct);
             if (part.FsType is null or "swap" or "zfs_member" or "LVM2_member" or "linux_raid_member") throw new OperationException(Msg.F("This partition has no file system that can be mounted."));
             if (part.MountPoints.Count > 0) throw new OperationException(Msg.F("A partition is mounted: {0}.", string.Join(", ", part.MountPoints)));
-            var target = $"{MountRoot}/{r.Name}";
+            var target = $"{(r.Persistent ? MountRoot : TempMountRoot)}/{r.Name}";
             if ((await disks.ListAsync(ct)).Any(d => d.MountPoints.Contains(target))) throw new OperationException(Msg.F("“{0}” is already used as a mount folder.", r.Name));
             var gid = await NasGidAsync(ct);
             Directory.CreateDirectory(target);
+            // The folder holding the mount points (/storage) must stay open to pass through: virtual machines and containers walk down it.
+            try { File.SetUnixFileMode(Path.GetDirectoryName(target)!, (UnixFileMode)0b111_101_101); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
             await Ok("mount", ["-o", MountOptions(part.FsType, gid), part.Path, target], "Mounting", ct);
             if (part.FsType is "ext4" or "xfs" or "btrfs")
             {
@@ -267,11 +275,14 @@ public sealed class DiskService(ICommandRunner run, IDiskProvider disks, IConfig
 
     public Task UnmountAsync(string mountPoint, CancellationToken ct = default)
     {
-        if (!mountPoint.StartsWith(MountRoot + "/", StringComparison.Ordinal) || mountPoint.Split('/').Contains("..") || mountPoint.Any(char.IsControl))
+        if (!UnderMountRoots(mountPoint) || mountPoint.Split('/').Contains("..") || mountPoint.Any(char.IsControl))
             throw new OperationException(Msg.F("Only folders mounted under {0} can be unmounted here.", MountRoot));
         return Mutate(async () =>
         {
             if (!(await disks.ListAsync(ct)).Any(d => d.MountPoints.Contains(mountPoint))) throw new OperationException(Msg.F("Nothing is mounted there."));
+            // Name what keeps the disk busy (a virtual machine, a container, a program) instead of only saying that it is.
+            if (MountUsers.Find(mountPoint, cfg["Disks:ProcRoot"] ?? "/proc", Environment.ProcessId) is { Count: > 0 } users)
+                throw new OperationException(Msg.F("The disk is in use by: {0}. Stop them, then unmount it.", string.Join(", ", users.Take(6))));
             await Ok("umount", [mountPoint], "Unmounting", ct);
             EditFstab(lines => lines.Where(l => !IsOurs(l, mountPoint)).ToList());
             try { Directory.Delete(mountPoint); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // seulement s'il est vide

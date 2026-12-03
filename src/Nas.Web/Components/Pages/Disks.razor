@@ -93,7 +93,7 @@
                             <MudText Typo="Typo.body2">@Fmt.Size(p.SizeBytes, L.Lang) · @FsName(p)</MudText>
                             <MudText Typo="Typo.caption" Style="@(p.Busy is not null ? "color:var(--mud-palette-warning-text)" : "color:var(--mud-palette-text-secondary)")">@PartitionState(p)</MudText>
                         </div>
-                        @if (p.Busy is null && (p.MountPoints.Count == 0 || p.MountPoints.Any(m => m.StartsWith("/mnt/", StringComparison.Ordinal))))
+                        @if (p.Busy is null && (p.MountPoints.Count == 0 || p.MountPoints.Any(IsOurMount)))
                         {
                             <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" Dense="true" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                 @if (p.MountPoints.Count == 0)
@@ -181,7 +181,7 @@
         return p.Label is { Length: > 0 } ? L["Not mounted · {0}", p.Label] : L["Not mounted"];
     }
 
-    Task UnmountPartition(PartitionInfo p) => Unmount(p.MountPoints.First(m => m.StartsWith("/mnt/", StringComparison.Ordinal)));
+    Task UnmountPartition(PartitionInfo p) => Unmount(p.MountPoints.First(IsOurMount));
 
     static bool CanMount(PartitionInfo p) => p.FsType is not (null or "swap" or "zfs_member" or "LVM2_member" or "linux_raid_member");
 
@@ -273,6 +273,9 @@
         var p = new DialogParameters<DiskFormatDialog> { { x => x.Path, part.Path } };
         await Done(await Dialogs.ShowAsync<DiskFormatDialog>(L["Format"], p, Small), L["Partition formatted."]);
     }
+
+    /// <summary>Mounted by UrsaNAS: under /storage, or /mnt for mounts made before /storage became the default.</summary>
+    static bool IsOurMount(string m) => m.StartsWith("/storage/", StringComparison.Ordinal) || m.StartsWith("/mnt/", StringComparison.Ordinal);
 
     async Task Relabel(PartitionInfo part)
     {

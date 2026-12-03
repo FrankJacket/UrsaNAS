@@ -38,7 +38,7 @@
             </MudTabPanel>
             <MudTabPanel Text="@L["Where to copy"]">
                 <MudSelect T="string" @bind-Value="job.TargetDir" Label="@L["Backup disk"]" Disabled="busy"
-                           HelperText="@(targets.Count == 0 ? L["No disk mounted under /mnt or /media. Plug the disk and mount it, then reopen this window."] : L["The disk must be mounted on the NAS first."])">
+                           HelperText="@(targets.Count == 0 ? L["No disk mounted under /storage or /media. Plug the disk and mount it, then reopen this window."] : L["The disk must be mounted on the NAS first."])">
                     @foreach (var t in TargetChoices())
                     {
                         <MudSelectItem T="string" Value="@t.Dir">@Describe(t)</MudSelectItem>

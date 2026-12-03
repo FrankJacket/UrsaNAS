@@ -41,9 +41,12 @@ public class VmOperations(AgentClient agent, Repo repo, AuthenticationStateProvi
         Rules.ValidateVmSettings(s) is { } e ? throw new AgentException(e)
             : Do(name, () => agent.SaveVmSettingsAsync(name, s), "Virtual machine settings changed");
 
-    public Task AddDiskAsync(string name, AddVmDiskRequest r) => Do(name, () => agent.AddVmDiskAsync(name, r), "Virtual machine disk added", $"{r.Bus}, {r.SizeGb} GB");
+    public Task AddDiskAsync(string name, AddVmDiskRequest r) => Do(name, () => agent.AddVmDiskAsync(name, r), "Virtual machine disk added", r.ExistingFile ?? $"{r.Bus}, {r.SizeGb} GB");
     public Task RemoveDiskAsync(string name, string target, bool deleteFile) => Do(name, () => agent.RemoveVmDiskAsync(name, target, deleteFile), "Virtual machine disk removed", target);
     public Task ResizeDiskAsync(string name, ResizeVmDiskRequest r) => Do(name, () => agent.ResizeVmDiskAsync(name, r), "Virtual machine disk resized", $"{r.Target}, {r.SizeGb} GB");
+    public Task SetDiskFileAsync(string name, SetVmDiskFileRequest r) =>
+        Rules.ValidateVmDiskFile(r.Path) is { } e ? throw new AgentException(e)
+            : Do(name, () => agent.SetVmDiskFileAsync(name, r), "Virtual machine disk file changed", $"{r.Target} → {r.Path}");
     public Task SetCdromAsync(string name, SetVmCdromRequest r) => Do(name, () => agent.SetVmCdromAsync(name, r), "Virtual machine CD/DVD drive changed", r.IsoPath);
     public Task AddNicAsync(string name, AddVmNicRequest r) => Do(name, () => agent.AddVmNicAsync(name, r), "Virtual machine network card added", r.Model);
     public Task UpdateNicAsync(string name, UpdateVmNicRequest r) => Do(name, () => agent.UpdateVmNicAsync(name, r), "Virtual machine network card changed", r.Mac);

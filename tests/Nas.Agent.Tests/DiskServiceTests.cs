@@ -32,7 +32,7 @@ public class DiskServiceTests : IDisposable
         File.WriteAllText(_fstab, "UUID=abc / ext4 defaults 0 1\n");
         var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Disks:Fstab"] = _fstab, ["Disks:MountRoot"] = _root, ["Disks:BinDirs"] = bin, ["Disks:NoWait"] = "true",
+            ["Disks:Fstab"] = _fstab, ["Disks:MountRoot"] = _root, ["Disks:TempMountRoot"] = _root, ["Disks:BinDirs"] = bin, ["Disks:NoWait"] = "true",
         }).Build();
         _svc = new DiskService(_run, _disks, cfg, new ZfsService(_run, _disks, cfg));
     }
@@ -141,6 +141,63 @@ public class DiskServiceTests : IDisposable
         await Assert.ThrowsAsync<OperationException>(() => _svc.RelabelPartitionAsync(new("/dev/sdb1", "NEW")));
         Assert.Empty(_run.Calls);
     }
+
+    [Fact]
+    public async Task Permanent_disks_go_under_storage_and_temporary_ones_under_mnt()
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Disks:Fstab"] = _fstab, ["Disks:MountRoot"] = _root + "/perm", ["Disks:TempMountRoot"] = _root + "/temp",
+            ["Disks:BinDirs"] = Path.Combine(_dir, "bin"), ["Disks:NoWait"] = "true",
+        }).Build();
+        var svc = new DiskService(_run, _disks, cfg, new ZfsService(_run, _disks, cfg));
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "ext4", null, "u1", [])));
+        await svc.MountAsync(new("/dev/sdb1", "data", true));
+        await svc.MountAsync(new("/dev/sdb1", "usb", false));
+        var targets = _run.Calls.Where(c => c.File == "mount").Select(c => c.Args[^1]).ToList();
+        Assert.Equal([_root + "/perm/data", _root + "/temp/usb"], targets);
+    }
+
+    [Fact]
+    public async Task Unmount_names_what_keeps_the_disk_busy()
+    {
+        var proc = Path.Combine(_dir, "proc");
+        var mount = _root + "/busy";
+        Directory.CreateDirectory(mount);
+        File.WriteAllText(Path.Combine(mount, "Debbi.qcow2"), "");
+        Directory.CreateDirectory(Path.Combine(proc, "10", "fd"));
+        File.WriteAllText(Path.Combine(proc, "10", "comm"), "qemu-system-x86");
+        File.WriteAllText(Path.Combine(proc, "10", "cmdline"), "/usr/bin/qemu-system-x86_64 -name guest=Debbi,debug-threads=on ");
+        try { File.CreateSymbolicLink(Path.Combine(proc, "10", "fd", "13"), Path.Combine(mount, "Debbi.qcow2")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // no symbolic links here
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Disks:Fstab"] = _fstab, ["Disks:MountRoot"] = _root, ["Disks:TempMountRoot"] = _root, ["Disks:ProcRoot"] = proc,
+            ["Disks:BinDirs"] = Path.Combine(_dir, "bin"), ["Disks:NoWait"] = "true",
+        }).Build();
+        var svc = new DiskService(_run, _disks, cfg, new ZfsService(_run, _disks, cfg));
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "ext4", null, "u", [mount])) with { MountPoints = [mount] });
+        var busy = await Assert.ThrowsAsync<OperationException>(() => svc.UnmountAsync(mount));
+        Assert.Contains("VM Debbi", busy.Message);
+        Assert.DoesNotContain(_run.Calls, c => c.File == "umount");
+    }
+
+    [Theory]
+    [InlineData("/mnt/old")]      // mounted before /storage became the default
+    public async Task A_disk_mounted_under_the_old_root_can_still_be_unmounted(string mountPoint)
+    {
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "ext4", "OLD", "u", [mountPoint])) with { MountPoints = [mountPoint] });
+        await _svc.UnmountAsync(mountPoint);
+        Assert.Contains(_run.Calls, c => c.File == "umount");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.UnmountAsync("/srv/nas"));
+    }
+
+    [Theory]
+    [InlineData("/storage/data", true)]
+    [InlineData("/mnt/data", true)]
+    [InlineData("/storage/", false)]
+    [InlineData("/storage/../etc", false)]
+    public void Shares_accept_disks_under_the_new_and_the_old_root(string dir, bool ok) => Assert.Equal(ok, Rules.ValidateShareDisk(dir) is null);
 
     [Fact]
     public async Task Zfs_needs_a_pool_name_and_creates_a_single_device_pool()

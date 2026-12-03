@@ -316,6 +316,16 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
         var c = ReadConfig(name);
         if (!c.Managed) throw new OperationException(Msg.F("UrsaNAS did not create the container “{0}”: its settings are not changed here.", name));
 
+        var moved = s.RootFs is not null && s.RootFs != c.RootFs;
+        if (moved)
+        {
+            if (c.Dataset is not null) throw new OperationException(Msg.F("The storage location of a container in a ZFS dataset cannot be changed here."));
+            if (await StateAsync(name, ct) != "stopped") throw new OperationException(Msg.F("Stop the container before changing its storage location."));
+            // A sanity check, not a copy: the container's files must already be in the new folder.
+            if (!backup.IsUnderRoots(s.RootFs!)) throw new OperationException(Msg.F("The storage location must be the folder of the container's files on a mounted drive."));
+            if (new DirectoryInfo(s.RootFs!).LinkTarget is not null || !Directory.Exists(s.RootFs + "/etc"))
+                throw new OperationException(Msg.F("The folder “{0}” does not hold a container's files.", s.RootFs));
+        }
         var memory = s.MemoryMb != c.MemoryMb;
         var cpus = s.Cpus != c.Cpus;
         var network = s.Bridge is not null && c.Link is not null && s.Bridge != Bridge(c);
@@ -361,13 +371,20 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
             changed = true;
         }
         if (network) { lines = LxcParser.Set(lines, LxcParser.LinkKey, link); changed = true; }
+        var rootfs = moved ? s.RootFs! : c.RootFs;
+        if (moved)
+        {
+            DrivePassage.Open(rootfs + "/x", DrivePassage.Roots); // the container's account must be able to walk down to it
+            lines = LxcParser.Set(lines, "lxc.rootfs.path", "dir:" + rootfs);
+            changed = true;
+        }
 
         var enabled = await UnitEnabledAsync(name, ct);
         // LXC's own start at boot would start the container a second way: our unit replaces it, or nothing does.
         if (c.StartAuto && (!s.Autostart || !enabled)) { lines = LxcParser.Set(lines, LxcParser.StartAutoKey, null); changed = true; }
         if (changed) WriteConfig(name, lines);
 
-        if (s.Autostart) await EnableAutostartAsync(name, c.RootFs, MountPaths(name), enabled, ct);
+        if (s.Autostart) await EnableAutostartAsync(name, rootfs, MountPaths(name), enabled, ct);
         else
         {
             if (enabled) await Ok("systemctl", ["disable", Unit(name)], "Setting up the start at boot", ct);

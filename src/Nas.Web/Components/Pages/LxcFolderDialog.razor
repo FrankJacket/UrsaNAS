@@ -14,13 +14,21 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="busy">@(busy ? L["In progress…"] : L["Add"])</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="busy">@(busy ? L["In progress…"] : Existing is null ? L["Add"] : L["Save"])</MudButton>
     </DialogActions>
 </MudDialog>
 
 @code {
     [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
     [Parameter, EditorRequired] public string Container { get; set; } = "";
+    /// <summary>The folder being changed; null to add one.</summary>
+    [Parameter] public LxcFolder? Existing { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (Existing is null) return;
+        (folder, target, readOnly) = (Existing.Path, Existing.Target, Existing.ReadOnly);
+    }
 
     string folder = "", target = "", suggested = "";
     string? error;
@@ -43,7 +51,9 @@
         try
         {
             var pick = await Paths.LocateFolderAsync(folder);
-            await Ops.AddFolderAsync(Container, new AddLxcFolderRequest(pick.Location, pick.Path, target.Trim().TrimEnd('/'), readOnly));
+            var request = new AddLxcFolderRequest(pick.Location, pick.Path, target.Trim().TrimEnd('/'), readOnly);
+            if (Existing is null) await Ops.AddFolderAsync(Container, request);
+            else await Ops.UpdateFolderAsync(Container, Existing.Target, request);
             Dialog.Close(DialogResult.Ok(true));
             return;
         }

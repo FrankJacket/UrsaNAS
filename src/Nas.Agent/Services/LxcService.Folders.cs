@@ -39,7 +39,23 @@ public sealed partial class LxcService
     public Task AddFolderAsync(string name, AddLxcFolderRequest r)
     {
         if (LxcRules.ValidateFolder(r) is { } e) throw new OperationException(e);
-        return ChangeFoldersAsync(name, async (c, lines) =>
+        return ChangeFoldersAsync(name, (c, lines) => AddMountAsync(c, lines, r));
+    }
+
+    /// <summary>Changes a folder of the container (its folder on the NAS, its path in the container or its access) in a single step: nothing changes when the new one is refused.</summary>
+    public Task UpdateFolderAsync(string name, string oldTarget, AddLxcFolderRequest r)
+    {
+        if ((LxcRules.ValidateTarget(oldTarget) ?? LxcRules.ValidateFolder(r)) is { } e) throw new OperationException(e);
+        return ChangeFoldersAsync(name, (c, lines) =>
+        {
+            if (!LxcParser.Mounts(lines).Any(m => m.Target == oldTarget))
+                throw new OperationException(Msg.F("The container does not have a NAS folder on {0}.", oldTarget));
+            return AddMountAsync(c, LxcParser.RemoveMount(lines, oldTarget), r);
+        });
+    }
+
+    async Task<List<string>> AddMountAsync(LxcConfig c, List<string> lines, AddLxcFolderRequest r)
+    {
         {
             if (LxcParser.Mounts(lines).Any(m => m.Target == r.Target)
                 || LxcParser.MountEntries(lines).Any(x => x.Target.Trim('/') == LxcParser.EntryTarget(r.Target)))
@@ -52,7 +68,7 @@ public sealed partial class LxcService
             var path = r.Path.Length == 0 ? root : root + "/" + r.Path;
             var mountPoint = CheckFolder(root, path);
             return LxcParser.AddMount(lines, new LxcMount(r.Target, r.ReadOnly, mountPoint, r.Place, path), c.Privileged);
-        });
+        }
     }
 
     public Task RemoveFolderAsync(string name, string target) => ChangeFoldersAsync(name, (_, lines) =>

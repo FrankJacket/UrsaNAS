@@ -410,6 +410,9 @@ public class AgentClient(HttpClient http)
     public async Task AddLxcFolderAsync(string name, AddLxcFolderRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync(LxcFolderUrl(name), req, ct), ct);
 
+    public async Task UpdateLxcFolderAsync(string name, string oldTarget, AddLxcFolderRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PutAsJsonAsync($"{LxcFolderUrl(name)}?target={Uri.EscapeDataString(oldTarget)}", req, ct), ct);
+
     public async Task RemoveLxcFolderAsync(string name, string target, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.DeleteAsync($"{LxcFolderUrl(name)}?target={Uri.EscapeDataString(target)}", ct), ct);
 
@@ -501,6 +504,9 @@ public class AgentClient(HttpClient http)
 
     public async Task ResizeVmDiskAsync(string name, ResizeVmDiskRequest r, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync(VmUrl(name, "disks/resize"), r, ct), ct);
+
+    public async Task SetVmDiskFileAsync(string name, SetVmDiskFileRequest r, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync(VmUrl(name, "disks/file"), r, ct), ct);
 
     public async Task SetVmCdromAsync(string name, SetVmCdromRequest r, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PutAsJsonAsync(VmUrl(name, "cdrom"), r, ct), ct);

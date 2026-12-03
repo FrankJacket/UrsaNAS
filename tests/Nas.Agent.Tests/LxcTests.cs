@@ -167,6 +167,28 @@ public partial class LxcServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_can_be_changed_in_one_step_and_a_refusal_changes_nothing()
+    {
+        Managed("web");
+        Share("photos");
+        var other = Share("docs") + "/2026";
+        Directory.CreateDirectory(other);
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/a"));
+        await _svc.AddFolderAsync("web", Folder("photos", target: "/mnt/b"));
+
+        await _svc.UpdateFolderAsync("web", "/mnt/a", Folder("docs", "2026", target: "/mnt/c", readOnly: true));
+        var folders = await _svc.FoldersAsync("web");
+        Assert.Contains(folders, f => f.Target == "/mnt/c" && f.Path == other && f.ReadOnly);
+        Assert.DoesNotContain(folders, f => f.Target == "/mnt/a");
+
+        var before = ConfigText();
+        await Assert.ThrowsAsync<OperationException>(() => _svc.UpdateFolderAsync("web", "/mnt/c", Folder("docs", "absent", target: "/mnt/c")));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.UpdateFolderAsync("web", "/mnt/c", Folder("docs", "2026", target: "/mnt/b"))); // taken
+        await Assert.ThrowsAsync<OperationException>(() => _svc.UpdateFolderAsync("web", "/mnt/zzz", Folder("docs", "2026", target: "/mnt/z")));
+        Assert.Equal(before, ConfigText());
+    }
+
+    [Fact]
     public async Task The_same_folder_can_appear_twice_at_two_places()
     {
         Managed("web");
@@ -1041,6 +1063,19 @@ public partial class LxcServiceTests : IDisposable
         Assert.DoesNotContain(_run.Calls, c => c.File is "systemctl" or "zfs");
         Assert.DoesNotContain("memory", ConfigOf("other"));
         Assert.False((await _svc.DetailAsync("other")).Managed);
+    }
+
+    [Fact]
+    public async Task The_storage_location_is_repointed_to_a_folder_that_holds_the_files()
+    {
+        Managed("web");
+        var rootfs = _dir + "/mnt/butter/ursanas-lxc/web/rootfs";
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings() with { RootFs = rootfs })); // not there yet
+        Directory.CreateDirectory(rootfs + "/etc");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.SaveSettingsAsync("web", Settings() with { RootFs = "/etc" })); // not on a drive
+        await _svc.SaveSettingsAsync("web", Settings() with { RootFs = rootfs });
+        Assert.Contains("lxc.rootfs.path = dir:" + rootfs + "\n", ConfigOf("web"));
+        Assert.Equal(rootfs, (await _svc.DetailAsync("web")).Container.RootFs);
     }
 
     [Fact]

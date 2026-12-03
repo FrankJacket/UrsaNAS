@@ -314,6 +314,8 @@ public partial class Program
             Read(async () => { await v.RemoveDiskAsync(name, target, deleteFile == true, ct); return Results.NoContent(); }));
         app.MapPost("/vm/machines/{name}/disks/resize", (string name, ResizeVmDiskRequest r, VmService v, CancellationToken ct) =>
             Read(async () => { await v.ResizeDiskAsync(name, r, ct); return Results.NoContent(); }));
+        app.MapPost("/vm/machines/{name}/disks/file", (string name, SetVmDiskFileRequest r, VmService v, CancellationToken ct) =>
+            Read(async () => { await v.SetDiskFileAsync(name, r, ct); return Results.NoContent(); }));
         app.MapPut("/vm/machines/{name}/cdrom", (string name, SetVmCdromRequest r, VmService v, CancellationToken ct) =>
             Read(async () => { await v.SetCdromAsync(name, r, ct); return Results.NoContent(); }));
         app.MapPost("/vm/machines/{name}/nics", (string name, AddVmNicRequest r, VmService v, CancellationToken ct) =>
@@ -363,6 +365,8 @@ public partial class Program
         app.MapGet("/lxc/containers/{name}/folders", (string name, LxcService l, CancellationToken ct) => Read(async () => Results.Ok(await l.FoldersAsync(name, ct))));
         app.MapPost("/lxc/containers/{name}/folders", (string name, AddLxcFolderRequest r, LxcService l) =>
             Read(async () => { await l.AddFolderAsync(name, r); return Results.NoContent(); }));
+        app.MapPut("/lxc/containers/{name}/folders", (string name, string target, AddLxcFolderRequest r, LxcService l) =>
+            Read(async () => { await l.UpdateFolderAsync(name, target, r); return Results.NoContent(); }));
         app.MapDelete("/lxc/containers/{name}/folders", (string name, string target, LxcService l) =>
             Read(async () => { await l.RemoveFolderAsync(name, target); return Results.NoContent(); }));
         // Export and restore run in the background: their progress is read from /lxc/jobs.

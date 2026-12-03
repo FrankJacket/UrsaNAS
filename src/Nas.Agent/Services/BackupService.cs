@@ -62,7 +62,10 @@ public sealed class BackupService
         life.ApplicationStopping.Register(() => { foreach (var s in _runs.Values) s.Cts.Cancel(); });
     }
 
-    IReadOnlyList<string> Roots => _cfg.GetSection("Backup:Roots").Get<string[]>() is { Length: > 0 } r ? r : ["/mnt", "/media", "/run/media"];
+    /// <summary>The path is inside one of the folders where drives are mounted.</summary>
+    public bool IsUnderRoots(string path) => Roots.Any(r => path.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal));
+
+    IReadOnlyList<string> Roots => _cfg.GetSection("Backup:Roots").Get<string[]>() is { Length: > 0 } r ? r : ["/storage", "/mnt", "/media", "/run/media"];
     bool RequireMount => _cfg["Backup:RequireMountPoint"] != "false";
     string MountInfoPath => _cfg["Backup:MountInfo"] ?? "/proc/self/mountinfo";
 

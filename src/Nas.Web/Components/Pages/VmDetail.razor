@@ -96,6 +96,7 @@
                                 }
                                 else
                                 {
+                                    <RowAction Icon="@Icons.Material.Filled.DriveFileMove" Title="@L["Change the file"]" Disabled="@(Running || busy)" OnClick="() => ChangeFile(disk)" />
                                     <RowAction Icon="@Icons.Material.Filled.Height" Title="@L["Resize"]" Disabled="@(Running || busy)" OnClick="() => Resize(disk)" />
                                 }
                                 <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Remove"]" Color="Color.Error" Disabled="@(Running || busy)" OnClick="() => RemoveDisk(disk)" />
@@ -263,6 +264,7 @@ else if (error is null)
     Task EditHardware() => Show(L["Edit hardware"], new DialogParameters<VmHardwareDialog> { { x => x.Name, Name }, { x => x.Config, cfg! } });
     Task AddDisk() => Show(L["Add a disk"], new DialogParameters<VmDiskDialog> { { x => x.Name, Name } });
     Task Resize(VmDisk d) => Show(L["Resize {0}", d.Target], new DialogParameters<VmDiskDialog> { { x => x.Name, Name }, { x => x.Resize, d } });
+    Task ChangeFile(VmDisk d) => Show(L["Change the file of {0}", d.Target], new DialogParameters<VmDiskDialog> { { x => x.Name, Name }, { x => x.ChangeFile, d } });
     Task ChangeCdrom(VmDisk d) => Show(L["Change image"], new DialogParameters<VmCdromDialog> { { x => x.Name, Name }, { x => x.Target, d.Target } });
     Task EditNic(VmNic? n) => Show(n is null ? L["Add a network card"] : L["Edit"], new DialogParameters<VmNicDialog> { { x => x.Name, Name }, { x => x.Nic, n } });
 

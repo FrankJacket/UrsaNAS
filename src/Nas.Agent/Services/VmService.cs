@@ -176,6 +176,18 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
         return port ?? throw new OperationException(Msg.F("The machine is not running."));
     }
 
+    /// <summary>qemu runs with its own account: see <see cref="DrivePassage"/>. Done at each start because a drive can be remounted, or an image moved, since the machine was created.</summary>
+    async Task MakeDisksReachableAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            var doc = await DefinitionAsync(name, ct);
+            foreach (var file in VmXml.Read(doc.ToString(), "shut off", false).Disks.Select(d => d.Source).Where(s => !string.IsNullOrEmpty(s)))
+                DrivePassage.Open(file!, DrivePassage.Roots);
+        }
+        catch (OperationException) { } // the start itself reports what is wrong with the machine
+    }
+
     public Task ActionAsync(string name, string action, CancellationToken ct = default)
     {
         if (Rules.ValidateVmName(name) is { } e) throw new OperationException(e);
@@ -183,7 +195,10 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
         {
             switch (action)
             {
-                case "start": await Ok(["start", name], "Starting the machine", ct); break;
+                case "start":
+                    await MakeDisksReachableAsync(name, ct);
+                    await Ok(["start", name], "Starting the machine", ct);
+                    break;
                 case "shutdown": await Ok(["shutdown", name], "Shutting the machine down", ct); break; // demande d'arrêt à l'invité (ACPI)
                 case "stop": await Ok(["destroy", name], "Powering the machine off", ct); break; // coupure immédiate
                 case "remove":
