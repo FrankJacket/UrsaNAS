@@ -40,7 +40,12 @@ public enum BackupDiskState { Missing, NotInitialised, Connected, OtherDisk }
 public sealed record BackupDiskStatus(BackupDiskState State, long FreeBytes, long TotalBytes);
 
 /// <summary>Un disque monté que l'on peut choisir comme destination (point de montage sous /mnt, /media…).</summary>
-public sealed record BackupTarget(string Dir, string? Device, string? FileSystem, long TotalBytes, long FreeBytes, string? MarkerId, bool Remote = false);
+/// <param name="Label">Étiquette de la partition montée ici (null s'il n'y en a pas, ou pour un stockage distant).</param>
+public sealed record BackupTarget(string Dir, string? Device, string? FileSystem, long TotalBytes, long FreeBytes, string? MarkerId, bool Remote = false, string? Label = null)
+{
+    /// <summary>Comment on désigne ce disque : son étiquette, à défaut le nom de sa partition (sdb1), à défaut son dossier.</summary>
+    public string Name => !string.IsNullOrEmpty(Label) ? Label : Device is { Length: > 0 } && Device.StartsWith('/') ? Device[(Device.LastIndexOf('/') + 1)..] : Dir;
+}
 
 public sealed record InitDiskRequest(string TargetDir);
 

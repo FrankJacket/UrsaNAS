@@ -34,6 +34,9 @@ public class AgentClient(HttpClient http)
     public async Task FormatPartitionAsync(FormatPartitionRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("partitions/format", req, ct), ct);
 
+    public async Task RelabelPartitionAsync(RelabelPartitionRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("partitions/relabel", req, ct), ct);
+
     public async Task MountPartitionAsync(MountPartitionRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("partitions/mount", req, ct), ct);
 

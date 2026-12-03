@@ -162,6 +162,35 @@ public class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public void Le_nom_du_disque_est_son_etiquette_sinon_sa_partition()
+    {
+        Assert.Equal("DATA", new BackupTarget("/mnt/a", "/dev/sdb1", "ext4", 1, 1, null, false, "DATA").Name);
+        Assert.Equal("sdb1", new BackupTarget("/mnt/a", "/dev/sdb1", "ext4", 1, 1, null).Name);
+        Assert.Equal("/mnt/a", new BackupTarget("/mnt/a", null, null, 1, 1, null).Name);
+    }
+
+    [Fact]
+    public void Lit_l_etiquette_du_disque_dans_by_label()
+    {
+        var byLabel = Path.Combine(_dir, "by-label");
+        Directory.CreateDirectory(byLabel);
+        var device = Path.Combine(_dir, "sdb1");
+        File.WriteAllText(device, "");
+        try { File.CreateSymbolicLink(Path.Combine(byLabel, "My\\x20Disk"), device); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // no symbolic links here
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Backup:Roots:0"] = _roots.Replace('\\', '/'),
+            ["Backup:MountInfo"] = _mountInfo,
+            ["Backup:ByLabel"] = byLabel,
+        }).Build();
+        var users = new UserService(_run);
+        var svc = new BackupService(_run, new AclService(_run, users, new GroupService(_run, users), cfg), cfg, NullLogger<BackupService>.Instance, new StubLifetime());
+        File.WriteAllText(_mountInfo, $"36 25 8:17 / {_usb} rw - ext4 {device.Replace('\\', '/')} rw\n");
+        Assert.Equal("My Disk", svc.ListTargets().Single().Label);
+    }
+
+    [Fact]
     public void Les_stockages_distants_montes_ne_servent_qu_au_gestionnaire_de_fichiers()
     {
         var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

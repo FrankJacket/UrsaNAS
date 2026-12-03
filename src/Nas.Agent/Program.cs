@@ -138,7 +138,9 @@ public partial class Program
             Read(async () => { await d.GrowSystemAsync(ct); return Results.NoContent(); }));
         app.MapPost("/partitions/format", (FormatPartitionRequest r, DiskService d, CancellationToken ct) =>
             Read(async () => { await d.FormatPartitionAsync(r, ct); return Results.NoContent(); }));
-        app.MapPost("/partitions/mount", (MountPartitionRequest r, DiskService d, CancellationToken ct) =>
+        app.MapPost("/partitions/relabel", (RelabelPartitionRequest r, DiskService d, CancellationToken ct) =>
+            Read(async () => { await d.RelabelPartitionAsync(r, ct); return Results.NoContent(); }));
+        app.MapPost("/partitions/mount",(MountPartitionRequest r, DiskService d, CancellationToken ct) =>
             Read(async () => { await d.MountAsync(r, ct); return Results.NoContent(); }));
         app.MapPost("/partitions/unmount", (UnmountRequest r, DiskService d, CancellationToken ct) =>
             Read(async () => { await d.UnmountAsync(r.MountPoint, ct); return Results.NoContent(); }));

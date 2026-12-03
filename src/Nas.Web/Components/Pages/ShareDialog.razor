@@ -19,7 +19,7 @@
                     }
                     @foreach (var m in Disks)
                     {
-                        <MudSelectItem T="string" Value="@(DiskPrefix + m)">@L["Disk: {0}", m]</MudSelectItem>
+                        <MudSelectItem T="string" Value="@(DiskPrefix + m)">@(DiskNames.GetValueOrDefault(m) is { Length: > 0 } name ? L["Disk: {0}", name + " · " + m] : L["Disk: {0}", m])</MudSelectItem>
                     }
                     @if (current is null)
                     {
@@ -105,6 +105,8 @@
 
     /// <summary>Système de fichiers de chaque disque monté (dossier de montage → type), pour savoir s'il peut porter les permissions avancées.</summary>
     [Parameter] public IReadOnlyDictionary<string, string?> DiskFs { get; set; } = new Dictionary<string, string?>();
+    /// <summary>Label of the partition mounted at each folder, to name the disk in the list.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string?> DiskNames { get; set; } = new Dictionary<string, string?>();
 
     /// <summary>Onglet affiché à l'ouverture : 0 = général, 1 = permissions.</summary>
     [Parameter] public int StartTab { get; set; }

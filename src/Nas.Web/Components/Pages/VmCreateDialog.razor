@@ -32,7 +32,7 @@
             <MudSelectItem T="string" Value="@("")">@L["System disk (default folder)"]</MudSelectItem>
             @foreach (var t in targets)
             {
-                <MudSelectItem T="string" Value="@t.Dir">@L["{0} ({1} free)", t.Dir, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
+                <MudSelectItem T="string" Value="@t.Dir">@L["{0} · {1} ({2} free)", t.Name, t.Dir, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
             }
         </MudSelect>
         <MudSelect T="string" @bind-Value="bridge" Label="@L["Network"]" Class="mt-2" Disabled="busy">

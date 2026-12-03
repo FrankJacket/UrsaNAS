@@ -100,12 +100,17 @@
         var takenDisks = shares.Where(s => s.Disk is not null && s.Name != existing?.Name).Select(s => s.Disk!).ToHashSet();
         var freeDisks = new List<string>();
         var diskFs = new Dictionary<string, string?>();
+        var diskNames = new Dictionary<string, string?>();
         try
         {
             var disks = await Agent.GetDisksAsync();
             freeDisks = disks.SelectMany(d => d.MountPoints.Concat(d.Partitions?.SelectMany(p => p.MountPoints) ?? []))
                 .Where(m => Rules.ValidateShareDisk(m) is null && !takenDisks.Contains(m)).Distinct().Order().ToList();
-            foreach (var m in freeDisks) diskFs[m] = Rules.FsTypeOfMount(disks, m);
+            foreach (var m in freeDisks)
+            {
+                diskFs[m] = Rules.FsTypeOfMount(disks, m);
+                diskNames[m] = disks.SelectMany(d => d.Partitions ?? []).FirstOrDefault(p => p.MountPoints.Contains(m))?.Label;
+            }
         }
         catch (HttpRequestException) { }
         IReadOnlyList<string> pools = [];
@@ -115,7 +120,7 @@
         var parameters = new DialogParameters<ShareDialog>
         {
             { x => x.Existing, existing }, { x => x.Users, users }, { x => x.Datasets, free }, { x => x.Pools, pools }, { x => x.Disks, freeDisks },
-            { x => x.DiskFs, diskFs }, { x => x.StartTab, startTab },
+            { x => x.DiskFs, diskFs }, { x => x.DiskNames, diskNames }, { x => x.StartTab, startTab },
         };
         var dialog = await Dialogs.ShowAsync<ShareDialog>(title, parameters, Options);
         if (await dialog.Result is { Canceled: false }) Snack.Add(L["Share saved."], Severity.Success);

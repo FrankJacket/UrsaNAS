@@ -40,6 +40,14 @@ public class DiskOperations(AgentClient agent, Repo repo, AuthenticationStatePro
         await repo.AuditAsync(await ActorAsync(), "Partition formatted", $"{r.Partition} ({r.Fs})");
     }
 
+    public async Task RelabelAsync(RelabelPartitionRequest r)
+    {
+        if (!Rules.IsPartitionPath(r.Partition)) throw new AgentException(Msg.F("Unknown partition."));
+        if (Rules.ValidateRelabel(r.Label) is { } e) throw new AgentException(e);
+        await agent.RelabelPartitionAsync(r);
+        await repo.AuditAsync(await ActorAsync(), "Partition label changed", $"{r.Partition} → {r.Label}");
+    }
+
     public async Task MountAsync(MountPartitionRequest r)
     {
         if (!Rules.IsPartitionPath(r.Partition)) throw new AgentException(Msg.F("Unknown partition."));

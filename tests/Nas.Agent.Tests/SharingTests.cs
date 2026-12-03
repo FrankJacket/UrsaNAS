@@ -22,6 +22,25 @@ sealed class FakeRunner : ICommandRunner
 public class RulesTests
 {
     [Theory]
+    [InlineData("ext4", true, false)]
+    [InlineData("btrfs", true, false)]
+    [InlineData("exfat", true, true)]
+    [InlineData("ntfs", false, false)]
+    [InlineData(null, false, false)]
+    public void Relabel_depends_on_the_file_system(string? fs, bool can, bool needsUnmount)
+    {
+        Assert.Equal(can, Rules.CanRelabel(fs));
+        Assert.Equal(needsUnmount, Rules.RelabelNeedsUnmount(fs));
+    }
+
+    [Theory]
+    [InlineData("DATA", true)]
+    [InlineData("", false)]
+    [InlineData("bad label", false)]
+    [InlineData("TOOLONGLABELX", false)]
+    public void A_new_label_must_be_valid(string label, bool ok) => Assert.Equal(ok, Rules.ValidateRelabel(label) is null);
+
+    [Theory]
     [InlineData("ext4", true)]
     [InlineData("xfs", true)]
     [InlineData("btrfs", true)]

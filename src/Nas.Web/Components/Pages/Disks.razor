@@ -86,6 +86,10 @@
                     <div style="display:flex; gap:.5rem; align-items:flex-start">
                         <div style="flex:1; min-width:0">
                             <MudText Typo="Typo.body2" Style="font-weight:600">@L["Partition: {0}", p.Name]</MudText>
+                            @if (p.Label is { Length: > 0 })
+                            {
+                                <MudText Typo="Typo.body2">@L["Label: {0}", p.Label]</MudText>
+                            }
                             <MudText Typo="Typo.body2">@Fmt.Size(p.SizeBytes, L.Lang) · @FsName(p)</MudText>
                             <MudText Typo="Typo.caption" Style="@(p.Busy is not null ? "color:var(--mud-palette-warning-text)" : "color:var(--mud-palette-text-secondary)")">@PartitionState(p)</MudText>
                         </div>
@@ -95,10 +99,12 @@
                                 @if (p.MountPoints.Count == 0)
                                 {
                                     <MudMenuItem Disabled="@(!CanMount(p))" OnClick="() => Mount(p)">@L["Mount"]</MudMenuItem>
+                                    <MudMenuItem Disabled="@(!Rules.CanRelabel(p.FsType))" OnClick="() => Relabel(p)">@L["Change the label"]</MudMenuItem>
                                     <MudMenuItem OnClick="() => Format(p)"><span style="color:var(--mud-palette-error)">@L["Format"]</span></MudMenuItem>
                                 }
                                 else
                                 {
+                                    <MudMenuItem Disabled="@(!Rules.CanRelabel(p.FsType) || Rules.RelabelNeedsUnmount(p.FsType))" OnClick="() => Relabel(p)">@L["Change the label"]</MudMenuItem>
                                     <MudMenuItem OnClick="() => UnmountPartition(p)">@L["Unmount"]</MudMenuItem>
                                 }
                             </MudMenu>
@@ -266,6 +272,17 @@
     {
         var p = new DialogParameters<DiskFormatDialog> { { x => x.Path, part.Path } };
         await Done(await Dialogs.ShowAsync<DiskFormatDialog>(L["Format"], p, Small), L["Partition formatted."]);
+    }
+
+    async Task Relabel(PartitionInfo part)
+    {
+        var p = new DialogParameters<DockerNameDialog>
+        {
+            { x => x.Label, L["Label"] }, { x => x.ButtonText, L["Change the label"] }, { x => x.Initial, part.Label },
+            { x => x.Action, (Func<string, Task>)(l => Ops.RelabelAsync(new RelabelPartitionRequest(part.Path, l))) },
+            { x => x.Helper, L["1 to 11 characters (letters, digits, _ and -). The folder where the partition is mounted does not change."] },
+        };
+        await Done(await Dialogs.ShowAsync<DockerNameDialog>(L["Change the label"], p, Small), L["Label changed."]);
     }
 
     async Task Mount(PartitionInfo part)

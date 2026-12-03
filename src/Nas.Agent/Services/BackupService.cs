@@ -71,6 +71,26 @@ public sealed class BackupService
 
     // ---- Disques
 
+    /// <summary>
+    /// L'étiquette de la partition d'un montage, lue dans /dev/disk/by-label (udev y écrit un lien par étiquette ; les caractères
+    /// spéciaux y sont écrits \xNN). Null s'il n'y en a pas.
+    /// </summary>
+    string? LabelOf(string? device)
+    {
+        var folder = _cfg["Backup:ByLabel"] ?? "/dev/disk/by-label";
+        if (string.IsNullOrEmpty(device) || !device.StartsWith('/') || !Directory.Exists(folder)) return null;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            try
+            {
+                if (File.ResolveLinkTarget(entry, true)?.FullName == device)
+                    return System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(entry), @"\\x([0-9a-fA-F]{2})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return null;
+    }
+
     /// <summary>Normalise et vérifie un dossier cible : sous une racine autorisée et, sauf en développement, point de montage.</summary>
     public string ValidateTarget(string? dir) => ValidateTarget(dir, allowRemote: false);
 
@@ -114,7 +134,7 @@ public sealed class BackupService
             // Un serveur distant qui ne répond plus ne doit pas bloquer l'agent : on n'attend sa réponse que quelques secondes.
             if (remote) { var task = Task.Run(Probe); if (!task.Wait(TimeSpan.FromSeconds(4))) { total = free = 0; marker = null; } }
             else Probe();
-            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote));
+            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote, remote ? null : LabelOf(m.Device)));
         }
         return list.OrderBy(t => t.Dir, StringComparer.Ordinal).ToList();
     }

@@ -141,7 +141,7 @@
     string NodeIcon(Node n) => n.IsFile ? Icons.Material.Filled.InsertDriveFile : n.Depth > 0 ? Icons.Material.Filled.Folder
         : remotes.Any(r => r.Dir == n.Place) ? Icons.Material.Filled.CloudQueue
         : NasOperations.IsDisk(n.Place) ? Icons.Material.Filled.Storage : Icons.Material.Filled.FolderShared;
-    string DiskLabel(BackupTarget d) => L["Disk {0}", d.Dir] + (d.TotalBytes > 0 ? " (" + L["{0} free of {1}", Fmt.Size(d.FreeBytes, L.Lang), Fmt.Size(d.TotalBytes, L.Lang)] + ")" : "");
+    string DiskLabel(BackupTarget d) => L["Disk {0}", d.Name] + " · " + d.Dir + (d.TotalBytes > 0 ? " (" + L["{0} free of {1}", Fmt.Size(d.FreeBytes, L.Lang), Fmt.Size(d.TotalBytes, L.Lang)] + ")" : "");
     // Looking for a file, a click on a folder leaves nothing chosen.
     void Select(Node? n) { if (n is not null) selected = CanChoose(n) ? n : FileExtension is null ? selected : null; }
 

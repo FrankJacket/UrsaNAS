@@ -108,6 +108,40 @@ public class DiskServiceTests : IDisposable
         Assert.Empty(_run.Calls);
     }
 
+    [Theory]
+    [InlineData("ext4", "e2label")]
+    [InlineData("btrfs", "btrfs")]
+    public async Task Relabel_runs_the_tool_of_the_file_system(string fs, string tool)
+    {
+        File.WriteAllText(Path.Combine(_dir, "bin", tool), "x");
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, fs, "OLD", "u", [_root + "/data"])));
+        await _svc.RelabelPartitionAsync(new("/dev/sdb1", "NEW"));
+        var call = _run.Calls.Single(c => c.File == tool);
+        Assert.Contains("NEW", call.Args);
+        if (fs == "btrfs") Assert.Contains(_root + "/data", call.Args); // mounted: the mount point is used
+    }
+
+    [Fact]
+    public async Task Relabel_refuses_what_it_cannot_do_safely()
+    {
+        File.WriteAllText(Path.Combine(_dir, "bin", "e2label"), "x");
+        File.WriteAllText(Path.Combine(_dir, "bin", "exfatlabel"), "x");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RelabelPartitionAsync(new("/dev/sdb1", "")));
+        // System partition (mounted outside the UrsaNAS folder).
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "ext4", "OLD", "u", ["/"])));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RelabelPartitionAsync(new("/dev/sdb1", "NEW")));
+        // exFAT must be unmounted.
+        _disks.Disks.Clear();
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "exfat", "OLD", "u", [_root + "/x"])));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RelabelPartitionAsync(new("/dev/sdb1", "NEW")));
+        // fstab refers to the old label.
+        _disks.Disks.Clear();
+        _disks.Disks.Add(Free("/dev/sdb", new PartitionInfo("sdb1", "/dev/sdb1", 1L << 30, "ext4", "OLD", "u", [])));
+        File.AppendAllText(_fstab, "LABEL=OLD /data ext4 defaults 0 2\n");
+        await Assert.ThrowsAsync<OperationException>(() => _svc.RelabelPartitionAsync(new("/dev/sdb1", "NEW")));
+        Assert.Empty(_run.Calls);
+    }
+
     [Fact]
     public async Task Zfs_needs_a_pool_name_and_creates_a_single_device_pool()
     {

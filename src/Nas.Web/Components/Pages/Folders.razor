@@ -143,7 +143,7 @@ else if (loaded)
     bool NoPermissions => share is not null && !HasAcl(share);
     bool HasAcl(string place) => !NasOperations.IsDisk(place) && aclShares.Contains(place);
     static string Place(string location) => NasOperations.IsDisk(location) ? location : "/" + location;
-    string DiskLabel(BackupTarget d) => L["Disk {0}", d.Dir] + (d.TotalBytes > 0 ? " (" + L["{0} free of {1}", Fmt.Size(d.FreeBytes, L.Lang), Fmt.Size(d.TotalBytes, L.Lang)] + ")" : "");
+    string DiskLabel(BackupTarget d) => L["Disk {0}", d.Name] + " · " + d.Dir + (d.TotalBytes > 0 ? " (" + L["{0} free of {1}", Fmt.Size(d.FreeBytes, L.Lang), Fmt.Size(d.TotalBytes, L.Lang)] + ")" : "");
     Dictionary<string, Dictionary<string, FolderState>> statesBy = new();
     FolderState? St(Node n) => statesBy.GetValueOrDefault(n.Place)?.GetValueOrDefault(n.Path);
     async Task LoadStates(string place) { if (HasAcl(place)) statesBy[place] = await Repo.GetFolderStatesAsync(place); }

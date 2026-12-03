@@ -170,6 +170,58 @@ public sealed class DiskService(ICommandRunner run, IDiskProvider disks, IConfig
         });
     }
 
+    /// <summary>
+    /// Change l'étiquette d'une partition, sans toucher aux données ni au dossier de montage. Refusé pour une partition du système ou
+    /// occupée, pour un système de fichiers que l'on ne sait pas étiqueter ici, et quand /etc/fstab désigne l'ancienne étiquette (la
+    /// partition ne serait plus retrouvée au démarrage). Les systèmes qui l'exigent doivent être démontés.
+    /// </summary>
+    public Task RelabelPartitionAsync(RelabelPartitionRequest r, CancellationToken ct = default)
+    {
+        if (Rules.ValidateRelabel(r.Label) is { } e) throw new OperationException(e);
+        return Mutate(async () =>
+        {
+            var (_, part) = await PartitionAsync(r.Partition, ct);
+            if (part.Busy is not null) throw new OperationException(part.Busy);
+            if (!Rules.CanRelabel(part.FsType)) throw new OperationException(Msg.F("The label of this file system cannot be changed here."));
+            // Only what UrsaNAS mounted itself; the system partitions are left alone.
+            if (part.MountPoints.Any(m => !m.StartsWith(MountRoot + "/", StringComparison.Ordinal)))
+                throw new OperationException(Msg.F("The label of a system partition cannot be changed here."));
+            if (part.MountPoints.Count > 0 && Rules.RelabelNeedsUnmount(part.FsType))
+                throw new OperationException(Msg.F("Unmount the partition before changing its label."));
+            if (!string.IsNullOrEmpty(part.Label) && FstabUsesLabel(part.Label))
+                throw new OperationException(Msg.F("The file {0} refers to this label: the partition would not be found at the next start.", Fstab));
+
+            switch (part.FsType)
+            {
+                case "ext4": await Tool("e2label", ["e2label", part.Path, r.Label], ct); break;
+                // Btrfs takes the mount point when it is mounted, the device otherwise.
+                case "btrfs": await Tool("btrfs", ["btrfs", "filesystem", "label", part.MountPoints.FirstOrDefault() ?? part.Path, r.Label], ct); break;
+                default: await Tool("exfatlabel", ["exfatlabel", part.Path, r.Label], ct); break;
+            }
+        });
+
+        async Task Tool(string program, string[] command, CancellationToken token)
+        {
+            if (!HasTool(program)) throw new OperationException(Msg.F("The program {0} is not installed on the NAS.", program));
+            await Ok(command[0], command[1..], "Changing the label", token);
+        }
+    }
+
+    bool FstabUsesLabel(string label)
+    {
+        if (!File.Exists(Fstab)) return false;
+        foreach (var line in File.ReadLines(Fstab))
+        {
+            var text = line.Trim();
+            if (text.StartsWith('#')) continue;
+            var field = text.Split((char)32, (char)9, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim('"');
+            if (field is null) continue;
+            if (field.StartsWith("LABEL=", StringComparison.Ordinal) && field[6..].Trim('"') == label) return true;
+            if (field == "/dev/disk/by-label/" + label) return true;
+        }
+        return false;
+    }
+
     // ---- Montage
 
     async Task<string?> NasGidAsync(CancellationToken ct)

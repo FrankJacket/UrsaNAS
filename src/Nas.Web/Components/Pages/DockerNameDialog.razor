@@ -20,8 +20,12 @@
     [Parameter, EditorRequired] public Func<string, Task> Action { get; set; } = default!;
     [Parameter] public string? Placeholder { get; set; }
     [Parameter] public string? Helper { get; set; }
+    /// <summary>The text the field starts with (the current name, when it is being changed).</summary>
+    [Parameter] public string? Initial { get; set; }
 
     string value = "";
+
+    protected override void OnInitialized() => value = Initial ?? "";
     string? error;
     bool busy;
 

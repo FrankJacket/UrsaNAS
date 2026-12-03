@@ -183,7 +183,7 @@
         {
             var t = (await Agent.GetBackupTargetsAsync()).FirstOrDefault(t => t.Dir == job.TargetDir);
             if (t is not null)
-                info = " " + L["({0}, {1}, {2} free of {3})", t.Device ?? "?", t.FileSystem ?? "?", Fmt.Size(t.FreeBytes, L.Lang), Fmt.Size(t.TotalBytes, L.Lang)];
+                info = " " + L["({0}, {1}, {2} free of {3})", (t.Label is { Length: > 0 } ? t.Label + " · " : "") + (t.Device ?? "?"), t.FileSystem ?? "?", Fmt.Size(t.FreeBytes, L.Lang), Fmt.Size(t.TotalBytes, L.Lang)];
         }
         catch (Exception e) when (e is AgentException or HttpRequestException) { }
         var ok = await Dialogs.ShowMessageBoxAsync(L["Use {0} as the backup disk?", job.TargetDir],
