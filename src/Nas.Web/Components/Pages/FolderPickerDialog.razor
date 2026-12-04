@@ -12,7 +12,7 @@
         {
             <MudSelect T="string" Value="source" ValueChanged="s => SelectSource(s)" Label="@L["Source"]" Dense="true" Class="mb-2">
                 <MudSelectItem T="string" Value="@("Shares")">@L["Shares"]</MudSelectItem>
-                <MudSelectItem T="string" Value="@("Mounted drives")">@L["Mounted drives"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Drives")">@L["Drives"]</MudSelectItem>
                 <MudSelectItem T="string" Value="@("Remote")">@L["Remote"]</MudSelectItem>
             </MudSelect>
         }
@@ -89,12 +89,12 @@
     bool IsBlocked(Node n) => Exclude.Length > 0 && n.Place == (ExcludeLocation.Length > 0 ? ExcludeLocation : Share) && (n.Path == Exclude || n.Path.StartsWith(Exclude + "/", StringComparison.Ordinal));
 
     protected override async Task OnInitializedAsync()
-        => await SelectSource(Remotes.Any(r => r.Value == Share) ? "Remote" : NasOperations.IsDisk(Share) ? "Mounted drives" : "Shares", Share);
+        => await SelectSource(Remotes.Any(r => r.Value == Share) ? "Remote" : NasOperations.IsDisk(Share) ? "Drives" : "Shares", Share);
 
     IEnumerable<(string Place, string Label)> Places() => !Choosable ? [(Share, Share)] : source switch
     {
         "Shares" => Shares.Select(s => (s, s)),
-        "Mounted drives" => Disks.Select(d => (d.Value, d.Label)),
+        "Drives" => Disks.Select(d => (d.Value, d.Label)),
         _ => Remotes.Select(d => (d.Value, d.Label)),
     };
 

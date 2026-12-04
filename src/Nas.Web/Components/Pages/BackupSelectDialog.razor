@@ -9,7 +9,7 @@
         {
             <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
         }
-        <MudText Typo="Typo.body2" Class="mb-2">@L["Tick the shares, folders and files to copy. Everything inside a ticked folder is included."]</MudText>
+        <MudText Typo="Typo.body2" Class="mb-2">@L["Tick the drives, folders and files to copy. Everything inside a ticked folder is included."]</MudText>
         <MudPaper Elevation="0" Class="pick">
             <MudTreeView T="Node" Items="@TopItems()" ServerData="LoadChildren" ExpandOnDoubleClick="true" Hover="true" Dense="true">
                 <ItemTemplate Context="item">
@@ -26,7 +26,7 @@
                     </MudTreeViewItem>
                 </ItemTemplate>
             </MudTreeView>
-            @if (roots.Count == 0) { <MudText Class="pa-3">@L["Create a share first."]</MudText> }
+            @if (roots.Count == 0) { <MudText Class="pa-3">@L["No drive is mounted."]</MudText> }
         </MudPaper>
         <MudDivider Class="my-2" />
         @if (selected.Count == 0)
@@ -39,7 +39,7 @@
                 @foreach (var s in selected.OrderBy(x => x, StringComparer.Ordinal))
                 {
                     var path = s;
-                    <MudChip T="string" Size="Size.Small" OnClose="() => selected.Remove(path)">/@path</MudChip>
+                    <MudChip T="string" Size="Size.Small" OnClose="() => selected.Remove(path)">@(path.StartsWith('/') ? "" : "/")@path</MudChip>
                 }
             </div>
         }
@@ -83,8 +83,9 @@
         selected = Selected.ToHashSet();
         try
         {
-            roots = (await Repo.GetSharesAsync()).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(s => new Node { Share = s.Name, Name = s.Name }).ToList();
+            // The mounted drives (internal ones and the ZFS pools included), by their real path.
+            roots = (await Agent.GetBackupTargetsAsync()).Where(t => !t.Remote)
+                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).Select(t => new Node { Share = t.Dir, Name = t.Name }).ToList();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable."]; }

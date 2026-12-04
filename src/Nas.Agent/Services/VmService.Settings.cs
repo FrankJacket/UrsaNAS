@@ -87,6 +87,7 @@ public sealed partial class VmService
             var doc = await DefinitionAsync(name, ct);
             if (r.ExistingFile is not null)
             {
+                if (!backup.IsInPlaces(r.ExistingFile)) throw new OperationException(Msg.F("Choose the complete path of a disk image (a file ending in {0}) in a share or on a mounted drive.", Rules.VmDiskExtension));
                 if (!File.Exists(r.ExistingFile)) throw new OperationException(Msg.F("The file {0} does not exist.", r.ExistingFile));
                 await DefineAsync(VmXml.AddDisk(doc, r.Bus, r.ExistingFile).Doc, ct);
                 return;
@@ -137,6 +138,7 @@ public sealed partial class VmService
         return Mutate(async () =>
         {
             await RequireStoppedAsync(name, ct);
+            if (!backup.IsInPlaces(r.Path)) throw new OperationException(Msg.F("Choose the complete path of a disk image (a file ending in {0}) in a share or on a mounted drive.", Rules.VmDiskExtension));
             if (!File.Exists(r.Path)) throw new OperationException(Msg.F("The file {0} does not exist.", r.Path));
             await DefineAsync(VmXml.SetDiskFile(await DefinitionAsync(name, ct), r.Target, r.Path), ct);
         });
@@ -151,17 +153,14 @@ public sealed partial class VmService
         return Mutate(async () =>
         {
             await RequireStoppedAsync(name, ct);
-            string? copy = null;
+            // The image stays where it is; qemu is only given the right to walk down to it (done again at each start).
+            string? iso = null;
             if (!eject)
             {
-                var iso = await IsoFullPathAsync(r.IsoLocation!, r.IsoPath!, ct);
-                Directory.CreateDirectory(DiskDir);
-                copy = IsoCopy(name);
-                try { File.Copy(iso, copy, overwrite: true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                { throw new OperationException(Msg.F("{0} failed: {1}", "Copying the installation image", ex.Message)); }
+                iso = await IsoFullPathAsync(r.IsoLocation!, r.IsoPath!, ct);
+                DrivePassage.Open(iso, PassageRoots);
             }
-            await DefineAsync(VmXml.SetCdrom(await DefinitionAsync(name, ct), r.Target, copy), ct);
+            await DefineAsync(VmXml.SetCdrom(await DefinitionAsync(name, ct), r.Target, iso), ct);
         });
     }
 

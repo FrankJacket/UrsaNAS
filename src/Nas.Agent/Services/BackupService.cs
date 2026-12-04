@@ -105,6 +105,32 @@ public sealed class BackupService
     /// </summary>
     public string ValidatePlace(string? dir) => ValidateTarget(dir, allowRemote: true);
 
+    /// <summary>The folders where data of the NAS lives: the drives, the share folder and the ZFS datasets.</summary>
+    List<string> Places => Roots.Append((_cfg["Samba:ShareRoot"] ?? "/srv/nas").TrimEnd('/')).Append((_cfg["Zfs:MountRoot"] ?? "/srv/zfs").TrimEnd('/')).ToList();
+
+    /// <summary>The path is inside a share or on a mounted drive (it need not exist).</summary>
+    public bool IsInPlaces(string path) => Places.Any(r => path.StartsWith(r + "/", StringComparison.Ordinal));
+
+    /// <summary>
+    /// An existing folder anywhere in a share or on a mounted drive (not remote storage): where a machine or a container keeps its files.
+    /// Shares are in the share folder (<c>Samba:ShareRoot</c>) or, on a ZFS dataset, in <c>Zfs:MountRoot</c>.
+    /// </summary>
+    public string ValidateFolder(string? dir)
+    {
+        var places = Places;
+        var bad = new OperationException(Msg.F("“{0}” is not a folder of a share or of a mounted disk.", dir ?? ""));
+        if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathRooted(dir) || dir.Any(char.IsControl)) throw bad;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)).Replace('\\', '/');
+        if (!string.Equals(full, Path.TrimEndingDirectorySeparator(dir).Replace('\\', '/'), StringComparison.Ordinal)) throw bad;
+        if (!places.Any(r => full.StartsWith(r + "/", StringComparison.Ordinal)) || !Directory.Exists(full)) throw bad;
+        return full;
+    }
+
+    string ZfsRoot => (_cfg["Zfs:MountRoot"] ?? "/srv/zfs").TrimEnd('/');
+
+    /// <summary>The root of a ZFS pool (<c>Zfs:MountRoot</c>/name): it counts as a permanent mounted drive.</summary>
+    bool IsPoolRoot(string path) => path.StartsWith(ZfsRoot + "/", StringComparison.Ordinal) && path.IndexOf('/', ZfsRoot.Length + 1) < 0;
+
     string ValidateTarget(string? dir, bool allowRemote)
     {
         var roots = allowRemote ? Roots.Append(RemoteRoot).ToList() : Roots;
@@ -113,7 +139,7 @@ public sealed class BackupService
         // « .. », « . » et « // » changent le chemin normalisé : refusés. (Antislash unifiés pour que les tests tournent aussi sous Windows.)
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)).Replace('\\', '/');
         if (!string.Equals(full, Path.TrimEndingDirectorySeparator(dir).Replace('\\', '/'), StringComparison.Ordinal)) throw bad;
-        if (!roots.Any(r => full.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal))) throw bad;
+        if (!roots.Any(r => full.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal)) && !(allowRemote && IsPoolRoot(full))) throw bad;
         if (RequireMount ? !Mounts().Any(m => m.MountPoint == full) : !Directory.Exists(full)) throw bad;
         return full;
     }
@@ -126,7 +152,8 @@ public sealed class BackupService
         foreach (var m in Mounts())
         {
             var remote = includeRemote && m.MountPoint.StartsWith(RemoteRoot + "/", StringComparison.Ordinal);
-            if (!remote && !Roots.Any(r => m.MountPoint.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal))) continue;
+            var pool = !remote && IsPoolRoot(m.MountPoint);
+            if (!remote && !pool && !Roots.Any(r => m.MountPoint.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal))) continue;
             long total = 0, free = 0;
             string? marker = null;
             void Probe()
@@ -137,7 +164,7 @@ public sealed class BackupService
             // Un serveur distant qui ne répond plus ne doit pas bloquer l'agent : on n'attend sa réponse que quelques secondes.
             if (remote) { var task = Task.Run(Probe); if (!task.Wait(TimeSpan.FromSeconds(4))) { total = free = 0; marker = null; } }
             else Probe();
-            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote, remote ? null : LabelOf(m.Device)));
+            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote, pool ? m.MountPoint[(m.MountPoint.LastIndexOf('/') + 1)..] : remote ? null : LabelOf(m.Device)));
         }
         return list.OrderBy(t => t.Dir, StringComparer.Ordinal).ToList();
     }
@@ -227,9 +254,22 @@ public sealed class BackupService
         string? snapshot = null;
         try
         {
-            var root = await _acl.SharePathAsync(src.Share, state.Cts.Token);
+            var isFolder = BackupRules.IsFolder(src);
+            // A single file of a disk is copied as its folder restricted to that file.
+            var includes = src.Includes;
+            var place = src.Share;
+            if (isFolder && File.Exists(place) && !Directory.Exists(place))
+            {
+                includes = [Path.GetFileName(place)];
+                place = Path.GetDirectoryName(place)!.Replace('\\', '/');
+            }
+            var root = isFolder ? ValidateFolder(place) : await _acl.SharePathAsync(src.Share, state.Cts.Token);
+            // A folder that holds the backup disk's own folder would copy the copy into itself.
+            var target = job.TargetDir.TrimEnd('/') + "/";
+            if (isFolder && target.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal))
+                throw new OperationException(Msg.F("The folder “{0}” contains the backup disk.", src.Share));
             var source = root;
-            if (job.Snapshot && !string.IsNullOrEmpty(src.Dataset)) // les partages hors ZFS sont copiés tels quels
+            if (!isFolder && job.Snapshot && !string.IsNullOrEmpty(src.Dataset)) // les partages hors ZFS sont copiés tels quels
             {
                 snapshot = await CreateSnapshotAsync(job, src, root, state.Cts.Token);
                 source = $"{root.TrimEnd('/')}/.zfs/snapshot/{snapshot[(snapshot.IndexOf('@') + 1)..]}";
@@ -239,8 +279,8 @@ public sealed class BackupService
             var options = new CopyOptions
             {
                 SourceDir = source, TargetDir = job.TargetDir, TargetId = job.TargetId!, DestFolder = job.DestFolder,
-                DestSubFolder = job.SubFolders ? src.Share : "",
-                Includes = src.Includes, Excludes = job.Excludes ?? [], MirrorDeletes = job.MirrorDeletes,
+                DestSubFolder = job.SubFolders ? BackupRules.DestName(job, src) : "",
+                Includes = includes, Excludes = job.Excludes ?? [], MirrorDeletes = job.MirrorDeletes,
                 TrashRetentionDays = job.RetentionDays, Verify = job.Verify, WindowsDisk = job.WindowsDisk,
             };
             return await Task.Run(() => CopyEngine.Run(options, state.Progress, state.Cts.Token));
@@ -253,9 +293,9 @@ public sealed class BackupService
     static BackupResult Combine(BackupJobDef job, List<(BackupSource Source, CopyResult Result)> results)
     {
         var multi = job.Sources.Count > 1;
-        string Prefix(BackupSource s) => multi ? $"{s.Share}: " : "";
+        string Prefix(BackupSource s) => multi ? $"{BackupRules.DestName(job, s)}: " : "";
         var elapsed = results.Sum(r => r.Result.Elapsed.TotalSeconds);
-        var samples = results.SelectMany(r => r.Result.ErrorSamples.Select(e => multi ? $"{r.Source.Share}/{e}" : e)).Take(20).ToList();
+        var samples = results.SelectMany(r => r.Result.ErrorSamples.Select(e => multi ? $"{BackupRules.DestName(job, r.Source)}/{e}" : e)).Take(20).ToList();
 
         if (results.Any(r => r.Result.Status == CopyStatus.Cancelled))
             return new BackupResult(nameof(CopyStatus.Cancelled), "Cancelled.", samples, elapsed);

@@ -58,10 +58,10 @@ public class VmXmlTests
     [Theory]
     [InlineData("/storage/vm/a.qcow2", true)]
     [InlineData("/mnt/butter/ursanas-vm/Debbi.qcow2", true)]
-    [InlineData("/etc/a.qcow2", false)]
+    [InlineData("/srv/nas/photos/vm/a.qcow2", true)] // in a share (the agent checks where it is)
     [InlineData("/storage/a.iso", false)]
     [InlineData("/storage/../etc/a.qcow2", false)]
-    public void A_disk_image_is_a_qcow2_file_on_a_mounted_drive(string path, bool ok) => Assert.Equal(ok, Rules.ValidateVmDiskFile(path) is null);
+    public void A_disk_image_is_a_qcow2_file_in_a_share_or_on_a_mounted_drive(string path, bool ok) => Assert.Equal(ok, Rules.ValidateVmDiskFile(path) is null);
 
     [Fact]
     public void Lit_le_materiel()

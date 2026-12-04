@@ -182,7 +182,10 @@ public class VmTests : IDisposable
         Assert.Contains("bridge=br0", call.Args);
         Assert.Contains("2048", call.Args);
         Assert.Contains(call.Args, a => a.StartsWith("path=") && a.EndsWith("test.qcow2,size=20,format=qcow2"));
-        Assert.Contains(call.Args, a => a.EndsWith("test-install.iso")); // copie lisible par qemu
+        // The image is used where it is: no copy of it is made.
+        var args = call.Args.ToList();
+        Assert.EndsWith("/iso/debian.iso", args[args.IndexOf("--cdrom") + 1].Replace('\\', '/'));
+        Assert.DoesNotContain(call.Args, a => a.EndsWith("test-install.iso"));
         Assert.Contains("--noautoconsole", call.Args);
     }
 

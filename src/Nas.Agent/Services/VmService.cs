@@ -67,9 +67,12 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
     string DiskDir => (cfg["Vm:DiskDir"] ?? "/var/lib/libvirt/images").TrimEnd('/', '\\');
     string NetDir => cfg["Vm:NetDir"] ?? "/sys/class/net";
     string KvmDevice => cfg["Vm:KvmDevice"] ?? "/dev/kvm";
-    const string VmFolder = "ursanas-vm";
     string DiskFile(string name, string? dir = null) => Path.Combine(dir ?? DiskDir, name + ".qcow2");
-    string IsoCopy(string name, string? dir = null) => Path.Combine(dir ?? DiskDir, name + "-install.iso"); // qemu ne peut pas lire dans les partages (dossiers réservés au groupe du NAS)
+    /// <summary>The copy of the installation image that machines created before 1.3 keep in the disk folder. Nothing makes one any more.</summary>
+    string IsoCopy(string name, string? dir = null) => Path.Combine(dir ?? DiskDir, name + "-install.iso");
+
+    /// <summary>Folders where qemu may need to walk down to a file: the drives (see <see cref="DrivePassage"/>) and the shares.</summary>
+    string[] PassageRoots => DrivePassage.RootsFor(cfg);
 
     // ---- État
 
@@ -148,23 +151,30 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
                 var r = await run.RunAsync(Virsh, ["-c", Connect, "vncdisplay", n], ct: ct);
                 if (r.ExitCode == 0) vnc = VmParser.VncPort(r.StdOut);
             }
-            list.Add(VmParser.Info(n, info, DiskBytes(n), vnc));
+            list.Add(VmParser.Info(n, info, await DiskBytesAsync(n, ct), vnc));
         }
         return list;
     }
 
-    /// <summary>Dossiers où nos disques peuvent se trouver : le dossier par défaut et le dossier « ursanas-vm » de chaque disque monté.</summary>
-    List<string> StorageDirs()
+    /// <summary>The files of the hard disks of a machine, as its definition says (where they are is the user's choice). Empty if it cannot be read.</summary>
+    async Task<List<string>> DiskFilesAsync(string name, CancellationToken ct)
     {
-        var dirs = new List<string> { DiskDir };
-        try { dirs.AddRange(backup.ListTargets().Select(t => t.Dir.TrimEnd('/') + "/" + VmFolder)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationException) { }
-        return dirs;
+        try
+        {
+            var doc = await DefinitionAsync(name, ct);
+            return VmXml.Read(doc.ToString(), "shut off", false).Disks.Where(d => !d.Cdrom && !string.IsNullOrEmpty(d.Source)).Select(d => d.Source!).ToList();
+        }
+        catch (OperationException) { return []; }
     }
 
-    long DiskBytes(string name)
+    async Task<long> DiskBytesAsync(string name, CancellationToken ct)
     {
-        try { return StorageDirs().Select(d => new FileInfo(DiskFile(name, d))).FirstOrDefault(f => f.Exists)?.Length ?? 0; }
+        try
+        {
+            var files = await DiskFilesAsync(name, ct);
+            if (files.Count == 0) files.Add(DiskFile(name));
+            return files.Select(f => new FileInfo(f)).FirstOrDefault(f => f.Exists)?.Length ?? 0;
+        }
         catch (IOException) { return 0; }
     }
 
@@ -183,7 +193,7 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
         {
             var doc = await DefinitionAsync(name, ct);
             foreach (var file in VmXml.Read(doc.ToString(), "shut off", false).Disks.Select(d => d.Source).Where(s => !string.IsNullOrEmpty(s)))
-                DrivePassage.Open(file!, DrivePassage.Roots);
+                DrivePassage.Open(file!, PassageRoots);
         }
         catch (OperationException) { } // the start itself reports what is wrong with the machine
     }
@@ -204,8 +214,13 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
                 case "remove":
                     var state = VmParser.Fields(await Ok(["dominfo", name], "Reading the machine", ct)).GetValueOrDefault("State");
                     if (state == "running") throw new OperationException(Msg.F("Stop the machine before deleting it."));
+                    // Only what UrsaNAS made is deleted: the disk named after the machine, and the copy of the image of an older machine.
+                    var ours = (await DiskFilesAsync(name, ct)).Where(f => Path.GetFileName(f) == name + ".qcow2").ToList();
+                    if (ours.Count == 0) ours.Add(DiskFile(name));
+                    ours.AddRange(ours.Select(f => IsoCopy(name, Path.GetDirectoryName(f))).ToList());
                     await Ok(["undefine", "--nvram", "--snapshots-metadata", name], "Deleting the machine", ct);
-                    try { foreach (var d in StorageDirs()) { File.Delete(DiskFile(name, d)); File.Delete(IsoCopy(name, d)); } } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // le disque que nous avons créé
+                    foreach (var f in ours)
+                        try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     break;
                 default: throw new OperationException(Msg.F("Unknown action."));
             }
@@ -271,29 +286,22 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
         return Mutate(async () =>
         {
             var iso = await IsoFullPathAsync(r.IsoLocation, r.IsoPath, ct);
-            var dir = r.StorageDir is null ? DiskDir : backup.ValidateTarget(r.StorageDir).TrimEnd('/') + "/" + VmFolder;
+            var dir = r.StorageDir is null ? DiskDir : backup.ValidateFolder(r.StorageDir);
             var disk = DiskFile(r.Name, dir);
             if (File.Exists(disk)) throw new OperationException(Msg.F("A machine named “{0}” already exists.", r.Name));
             var names = (await Ok(["list", "--all", "--name"], "Listing machines", ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (names.Contains(r.Name)) throw new OperationException(Msg.F("A machine named “{0}” already exists.", r.Name));
-            var isoCopy = IsoCopy(r.Name, dir);
             Directory.CreateDirectory(dir);
-            if (r.StorageDir is not null)
-            {
-                // qemu (compte libvirt) doit pouvoir traverser le disque : la racine reste fermée au public, seul le passage est ouvert.
-                await Ok(["o+x", r.StorageDir], "Preparing the disk folder", ct, "chmod");
-                await Ok(["0755", dir], "Preparing the disk folder", ct, "chmod");
-            }
-            try { File.Copy(iso, isoCopy, overwrite: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            { throw new OperationException(Msg.F("{0} failed: {1}", "Copying the installation image", ex.Message)); }
+            // qemu (its own account) must be able to walk down to the disk and to the image, which stay where they are: only the right to pass is opened.
+            DrivePassage.Open(disk, PassageRoots);
+            DrivePassage.Open(iso, PassageRoots);
             var ovsBridge = !string.IsNullOrEmpty(r.Bridge) && (await OvsBridgesAsync(ct)).Contains(r.Bridge);
             var args = new List<string>
             {
                 "--connect", Connect, "--name", r.Name,
                 "--memory", r.MemoryMb.ToString(CultureInfo.InvariantCulture), "--vcpus", r.Vcpus.ToString(CultureInfo.InvariantCulture),
                 "--disk", $"path={disk},size={r.DiskGb.ToString(CultureInfo.InvariantCulture)},format=qcow2",
-                "--cdrom", isoCopy,
+                "--cdrom", iso,
                 "--network", string.IsNullOrEmpty(r.Bridge) ? "network=default" : "bridge=" + r.Bridge + (ovsBridge ? ",virtualport.type=openvswitch" : ""),
                 "--graphics", "vnc,listen=127.0.0.1",
                 "--osinfo", "detect=on,require=off",
@@ -311,7 +319,7 @@ public sealed partial class VmService(ICommandRunner run, AclService acl, Backup
             }
             if (string.IsNullOrEmpty(r.Bridge)) await EnsureDefaultNetworkAsync(ct);
             try { await Ok(args, "Creating the machine", ct, Install); }
-            catch { try { File.Delete(isoCopy); File.Delete(disk); } catch (IOException) { } throw; }
+            catch { try { File.Delete(disk); } catch (IOException) { } throw; }
         });
     }
 }

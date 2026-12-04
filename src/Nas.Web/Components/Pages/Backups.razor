@@ -223,7 +223,7 @@
     }
 
     /// <summary>Ce que copie le travail : « /photos, /docs/2024 » ; le partage entier s'écrit sans chemin.</summary>
-    static string Sources(BackupJobRow j) => string.Join(", ", j.Selection().Select(s => "/" + (s.Path.Length == 0 ? s.Share : s.Share + "/" + s.Path)));
+    static string Sources(BackupJobRow j) => string.Join(", ", j.Selection().Select(s => (s.Share.StartsWith('/') ? "" : "/") + (s.Path.Length == 0 ? s.Share : s.Share + "/" + s.Path)));
 
     string ScheduleText(BackupJobRow j) => j.ScheduleMode switch
     {

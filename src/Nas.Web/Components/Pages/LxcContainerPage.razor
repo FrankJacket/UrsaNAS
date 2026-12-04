@@ -60,13 +60,9 @@
         </MudTabPanel>
 
         <MudTabPanel Text="@L["Snapshots"]">
-            @if (c.Dataset is null)
-            {
-                <MudAlert Severity="Severity.Info">@L["Snapshots are only available for containers stored in a ZFS pool."]</MudAlert>
-            }
-            else
-            {
-                <MudText Typo="Typo.body2" Class="mb-3">@L["A snapshot keeps the container's files as they are now, not its settings. It stays in the same pool, so it is not a backup, and it is not counted in the maximum size."]</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3">@(c.Dataset is not null
+                    ? L["A snapshot keeps the container's files as they are now, not its settings. It stays in the same pool, so it is not a backup, and it is not counted in the maximum size."]
+                    : L["A snapshot is a copy of the container's files as they are now, not of its settings. It is kept next to them, so it is not a backup, and it takes as much room as the files unless the file system shares identical blocks (Btrfs, XFS)."])</MudText>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="busy" OnClick="TakeSnapshot" Class="mb-3">@L["Take a snapshot"]</MudButton>
                 @if (!Stopped)
                 {
@@ -77,7 +73,7 @@
                     <MudAlert Severity="Severity.Warning" Class="mb-3">@snapshotError</MudAlert>
                 }
                 <MudSimpleTable Dense="true" Hover="true">
-                    <thead><tr><th>@L["Name"]</th><th>@L["Created on"]</th><th>@L["Own space"]</th><th></th></tr></thead>
+                    <thead><tr><th>@L["Name"]</th><th>@L["Created on"]</th><th>@(c.Dataset is not null ? L["Own space"] : L["Size"])</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var s in snapshots.Reverse())
                         {
@@ -95,7 +91,6 @@
                         @if (snapshots.Count == 0 && snapshotError is null) { <tr><td colspan="4">@L["No snapshots."]</td></tr> }
                     </tbody>
                 </MudSimpleTable>
-            }
         </MudTabPanel>
 
         <MudTabPanel Text="@L["NAS folders"]">
@@ -259,7 +254,7 @@ else if (error is null)
             if (detail.Managed) await LoadIpAsync();
             if (!dirty) ResetForm();
             if (ipManual && ip is { Supported: true } && ipNetworkBridge != bridge) await LoadNetworkAsync();
-            if (detail.Container.Dataset is not null) await LoadSnapshotsAsync();
+            await LoadSnapshotsAsync();
             if (detail.Managed) await LoadFoldersAsync();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
@@ -357,7 +352,8 @@ else if (error is null)
     async Task RestoreSnapshot(LxcSnapshot s)
     {
         // Going back to a snapshot destroys the more recent ones: the agent only does it if they are the ones shown here.
-        var newer = snapshots.SkipWhile(x => x.Name != s.Name).Skip(1).Select(x => x.Name).ToList();
+        // (Only with ZFS: the snapshots of a copied container are all kept.)
+        var newer = detail!.Container.Dataset is null ? [] : snapshots.SkipWhile(x => x.Name != s.Name).Skip(1).Select(x => x.Name).ToList();
         var message = L["The files of the container go back to this snapshot: everything done since is lost."];
         if (newer.Count > 0) message += " " + L["These more recent snapshots are deleted: {0}.", string.Join(", ", newer)];
         var ok = await Dialogs.ShowMessageBoxAsync(L["Restore {0}?", s.Name], message, yesText: L["Restore"], cancelText: L["Cancel"]);

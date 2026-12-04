@@ -18,11 +18,11 @@
                     @foreach (var item in selection)
                     {
                         var entry = item;
-                        <MudChip T="string" Size="Size.Small" OnClose="() => selection.Remove(entry)">/@Label(entry)</MudChip>
+                        <MudChip T="string" Size="Size.Small" OnClose="() => selection.Remove(entry)">@(entry.Share.StartsWith('/') ? "" : "/")@Label(entry)</MudChip>
                     }
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FactCheck" OnClick="Choose" Disabled="busy">@L["Choose what to back up"]</MudButton>
                 </div>
-                <MudText Typo="Typo.caption" Class="d-block">@L["Pick shares, folders and files across all the shares."]</MudText>
+                <MudText Typo="Typo.caption" Class="d-block">@L["Pick folders and files across all the drives and ZFS pools."]</MudText>
                 @if (Existing is { SubFolders: false } && SharesOf().Count > 1)
                 {
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@L["With several shares, each one is copied into its own sub-folder of the folder on the disk. What was already copied stays where it is; delete it by hand if you do not need it."]</MudAlert>
@@ -38,7 +38,7 @@
             </MudTabPanel>
             <MudTabPanel Text="@L["Where to copy"]">
                 <MudSelect T="string" @bind-Value="job.TargetDir" Label="@L["Backup disk"]" Disabled="busy"
-                           HelperText="@(targets.Count == 0 ? L["No disk mounted under /storage or /media. Plug the disk and mount it, then reopen this window."] : L["The disk must be mounted on the NAS first."])">
+                           HelperText="@(targets.Count == 0 ? L["No external disk is mounted. Plug the disk and mount it, then reopen this window."] : L["The disk must be mounted on the NAS first."])">
                     @foreach (var t in TargetChoices())
                     {
                         <MudSelectItem T="string" Value="@t.Dir">@Describe(t)</MudSelectItem>
@@ -97,15 +97,15 @@
 
     void OnDailyTimeChanged(TimeSpan? v) { if (v is { } t) job.DailyTime = t.ToString(@"hh\:mm"); }
 
-    bool HasDataset => SharesOf().Any(s => shares.FirstOrDefault(x => x.Name == s)?.Dataset is not null);
-    List<(string Share, string Path)> selection = new();
+    bool HasDataset => SharesOf().Any(s => shares.FirstOrDefault(x => x.Name == s)?.Dataset is not null);    List<(string Share, string Path)> selection = new();
     List<string> SharesOf() => selection.Select(s => s.Share).Distinct(StringComparer.Ordinal).ToList();
     static string Label((string Share, string Path) s) => s.Path.Length == 0 ? s.Share : s.Share + "/" + s.Path;
 
     protected override async Task OnInitializedAsync()
     {
         shares = await Repo.GetSharesAsync();
-        try { targets = await Agent.GetBackupTargetsAsync(); }
+        // The destination is an external disk or remote storage: the permanent disks (/storage) and the ZFS pools hold the data itself.
+        try { targets = (await Agent.GetBackupTargetsAsync()).Where(t => t.Remote || (!t.Dir.StartsWith("/storage/", StringComparison.Ordinal) && t.FileSystem != "zfs")).ToList(); }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable."]; }
 
@@ -149,7 +149,8 @@
         var dialog = await Dialogs.ShowAsync<BackupSelectDialog>(L["Choose what to back up"], parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
         if (await dialog.Result is { Canceled: false, Data: List<string> chosen })
         {
-            selection = chosen.Select(p => { var i = p.IndexOf('/'); return i < 0 ? (p, "") : (p[..i], p[(i + 1)..]); }).ToList();
+            // A path starting with "/" is on a disk: it is kept whole. Otherwise: share, then the path inside it.
+            selection = chosen.Select(p => { var i = p.IndexOf('/'); return p.StartsWith('/') || i < 0 ? (p, "") : (p[..i], p[(i + 1)..]); }).ToList();
             if (!HasDataset) job.Snapshot = false;
         }
     }

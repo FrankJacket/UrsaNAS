@@ -770,22 +770,27 @@ public partial class LxcServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task A_container_on_a_disk_is_stored_in_our_folder_which_a_failure_removes()
+    public async Task A_container_in_a_chosen_folder_gets_a_folder_named_after_it_which_a_failure_removes()
     {
-        var disk = _dir + "/mnt/disk1";
-        await _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: disk));
-        Assert.Contains("--dir=" + disk + "/ursanas-lxc/web/rootfs", Commands("sh").Single());
+        var parent = _dir + "/mnt/disk1/containers";
+        Directory.CreateDirectory(parent);
+        await _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: parent));
+        Assert.Contains("--dir=" + parent + "/web/rootfs", Commands("sh").Single());
 
         _createFails = true;
-        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("db", "debian", "trixie", StorageDir: disk)));
-        Assert.False(Directory.Exists(disk + "/ursanas-lxc/db"));
-        Assert.True(Directory.Exists(disk + "/ursanas-lxc/web"));
+        await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("db", "debian", "trixie", StorageDir: parent)));
+        Assert.False(Directory.Exists(parent + "/db"));
+        Assert.True(Directory.Exists(parent + "/web"));
     }
+
+    [Fact]
+    public async Task A_folder_outside_the_shares_and_the_disks_is_refused()
+        => await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: "/etc")));
 
     [Fact]
     public async Task An_existing_folder_is_never_taken_over()
     {
-        var folder = _dir + "/mnt/disk1/ursanas-lxc/web";
+        var folder = _dir + "/mnt/disk1/web";
         Directory.CreateDirectory(folder);
         await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: _dir + "/mnt/disk1")));
         Assert.True(Directory.Exists(folder));

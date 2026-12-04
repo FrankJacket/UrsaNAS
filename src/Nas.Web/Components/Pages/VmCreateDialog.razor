@@ -27,14 +27,8 @@
         </MudSelect>
         <MudCheckBox T="bool" @bind-Value="secureBoot" Label="@L["Secure Boot"]" Disabled="@(busy || bios != "ovmf")" />
         <MudText Typo="Typo.caption" Class="d-block">@L["Secure Boot only starts signed systems (Debian, Ubuntu, Windows…). Turn it off for systems that do not support it, such as Alpine or some rescue tools."]</MudText>
-        <MudSelect T="string" @bind-Value="storage" Label="@L["Disk storage"]" Class="mt-2" Disabled="busy"
-                   HelperText="@(targets.Count == 0 && loaded ? L["To store machines elsewhere, mount a disk in the “Disks” page."] : null)">
-            <MudSelectItem T="string" Value="@("")">@L["System disk (default folder)"]</MudSelectItem>
-            @foreach (var t in targets)
-            {
-                <MudSelectItem T="string" Value="@t.Dir">@L["{0} ({1} free)", t.Name, Fmt.Size(t.FreeBytes, L.Lang)]</MudSelectItem>
-            }
-        </MudSelect>
+        <NasPathField @bind-Value="storage" Label="@L["Disk storage"]" Placeholder="@L["System disk (default folder)"]" Class="mt-2" Disabled="busy" />
+        <MudText Typo="Typo.caption" Class="d-block">@L["The folder where the disk file is kept: choose one in a share or on a mounted disk (you can create a folder there). Empty: the system disk."]</MudText>
         <MudSelect T="string" @bind-Value="bridge" Label="@L["Network"]" Class="mt-2" Disabled="busy">
             <MudSelectItem T="string" Value="@("")">@L["Private libvirt network (NAT)"]</MudSelectItem>
             @foreach (var b in Bridges)
@@ -54,7 +48,6 @@
     [Parameter] public IReadOnlyList<string> Bridges { get; set; } = [];
 
     string name = "", iso = "", bridge = "", bios = "ovmf", storage = "";
-    IReadOnlyList<BackupTarget> targets = [];
     bool secureBoot;
     int vcpus = 2, memoryMb = 2048, diskGb = 32;
     IReadOnlyList<IsoFile> isos = [];
@@ -70,7 +63,6 @@
         try { isos = await Agent.GetIsosAsync((await Repo.GetSharesAsync()).Select(s => s.Name)); }
         catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
         loaded = true;
-        try { targets = (await Agent.GetBackupTargetsAsync()).Where(t => !t.Remote).ToList(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
     }
 
     async Task Save()

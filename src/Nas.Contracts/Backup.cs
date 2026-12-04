@@ -102,6 +102,26 @@ public static partial class BackupRules
             ? Msg.F("The job name is required (64 characters at most).") : null;
 
     /// <summary>Un dossier relatif à la racine du partage : pas de « .. », pas de chemin absolu, pas de caractère de contrôle.</summary>
+    /// <summary>A source named by an absolute path (a folder of a share or of a mounted disk) instead of a share name.</summary>
+    public static bool IsFolder(BackupSource s) => s.Share.StartsWith('/');
+
+    /// <summary>
+    /// The sub-folder of the backup disk that receives the source: the share name, or the last folder of the path. Two sources
+    /// that would share a name get a number, so nothing is mixed.
+    /// </summary>
+    public static string DestName(BackupJobDef j, BackupSource s)
+    {
+        string Base(BackupSource x) => IsFolder(x) ? x.Share[(x.Share.LastIndexOf('/') + 1)..] : x.Share;
+        var name = Base(s);
+        var before = 0;
+        foreach (var other in j.Sources)
+        {
+            if (ReferenceEquals(other, s) || other.Share == s.Share) break;
+            if (string.Equals(Base(other), name, StringComparison.OrdinalIgnoreCase)) before++;
+        }
+        return before == 0 ? name : name + "-" + (before + 1);
+    }
+
     public static string? ValidateInclude(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith('/') || path.Contains('\\') || path.Any(char.IsControl)
@@ -120,6 +140,13 @@ public static partial class BackupRules
         if (j.Sources.Select(s => s.Share).Distinct(StringComparer.Ordinal).Count() != j.Sources.Count) return Msg.F("A share appears twice in the job.");
         foreach (var s in j.Sources)
         {
+            if (IsFolder(s))
+            {
+                // A folder anywhere on the NAS: copied whole, so no list of inner paths.
+                if (Rules.ValidateStorageFolder(s.Share) is { } ef) return ef;
+                if (s.Includes.Count > 0) return Msg.F("Invalid folder path.");
+                continue;
+            }
             if (Rules.ValidateShareName(s.Share) is { } e1) return e1;
             foreach (var i in s.Includes) if (ValidateInclude(i) is { } e3) return e3;
         }

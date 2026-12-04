@@ -22,7 +22,7 @@
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3" Wrap="Wrap.Wrap">
                 <MudSelect T="string" Value="source" ValueChanged="s => SelectSource(s)" Label="@L["Source"]" Dense="true" Style="width:260px">
                     <MudSelectItem T="string" Value="@("Shares")">@L["Shares"]</MudSelectItem>
-                    <MudSelectItem T="string" Value="@("Mounted drives")">@L["Mounted drives"]</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Drives")">@L["Drives"]</MudSelectItem>
                     @if (IncludeRemote)
                     {
                         <MudSelectItem T="string" Value="@("Remote")">@L["Remote"]</MudSelectItem>
@@ -162,7 +162,7 @@
             catch (Exception e) when (e is AgentException or HttpRequestException) { }
         }
         loaded = true;
-        SelectSource(shares.Count > 0 || (disks.Count == 0 && remotes.Count == 0) ? "Shares" : disks.Count > 0 ? "Mounted drives" : "Remote");
+        SelectSource(shares.Count > 0 || (disks.Count == 0 && remotes.Count == 0) ? "Shares" : disks.Count > 0 ? "Drives" : "Remote");
     }
 
     // Nothing is read until a folder is opened.
@@ -174,7 +174,7 @@
         IEnumerable<(string Place, string Label)> places = source switch
         {
             "Shares" => shares.Select(s => (s, s)),
-            "Mounted drives" => disks.Select(d => (d.Dir, DiskLabel(d))),
+            "Drives" => disks.Select(d => (d.Dir, DiskLabel(d))),
             _ => remotes,
         };
         top.Children = places.Select(p => new Node { Place = p.Place, Name = p.Label, Depth = 0 }).ToList();

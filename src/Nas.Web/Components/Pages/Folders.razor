@@ -20,7 +20,7 @@ else if (loaded)
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3" Wrap="Wrap.Wrap">
         <MudSelect T="string" Value="source" ValueChanged="s => SelectSource(s)" Label="@L["Source"]" Dense="true" Style="width:260px">
             <MudSelectItem T="string" Value="@("Shares")">@L["Shares"]</MudSelectItem>
-            <MudSelectItem T="string" Value="@("Mounted drives")">@L["Mounted drives"]</MudSelectItem>
+            <MudSelectItem T="string" Value="@("Drives")">@L["Drives"]</MudSelectItem>
             <MudSelectItem T="string" Value="@("Remote")">@L["Remote"]</MudSelectItem>
         </MudSelect>
     </MudStack>
@@ -177,13 +177,13 @@ else if (loaded)
         catch (Exception e) when (e is AgentException or HttpRequestException) { }
         loaded = true;
         var wanted = Share is not null && allShares.Contains(Share) ? Share : null;
-        await SelectSource(allShares.Count > 0 || (disks.Count == 0 && remotes.Count == 0) ? "Shares" : disks.Count > 0 ? "Mounted drives" : "Remote", wanted);
+        await SelectSource(allShares.Count > 0 || (disks.Count == 0 && remotes.Count == 0) ? "Shares" : disks.Count > 0 ? "Drives" : "Remote", wanted);
     }
 
     IEnumerable<(string Place, string Label)> Places() => source switch
     {
         "Shares" => allShares.Select(s => (s, s)),
-        "Mounted drives" => disks.Select(d => (d.Dir, DiskLabel(d))),
+        "Drives" => disks.Select(d => (d.Dir, DiskLabel(d))),
         _ => remotes.Select(r => (r.Dir, r.Label)),
     };
 
@@ -381,19 +381,10 @@ else if (loaded)
             await Run(() => Ops.DeleteFolderAsync(sh, path, true), L["File deleted."], sh, NasOperations.ParentOf(path));
             return;
         }
-        var parameters = new DialogParameters<ConfirmNameDialog>
-        {
-            { x => x.Expected, n.Name },
-            { x => x.Message, L["Folder {0} and everything it contains will be deleted. This cannot be undone.", Loc(n)] },
-            { x => x.ButtonText, "Delete" },
-            { x => x.Action, () => Ops.DeleteFolderAsync(sh, path) },
-        };
-        var dialog = await Dialogs.ShowAsync<ConfirmNameDialog>(L["Delete {0}", n.Name], parameters, SmallOptions);
-        if (await dialog.Result is { Canceled: false })
-        {
-            Snack.Add(L["Folder deleted."], Severity.Success);
-            await Show(sh, NasOperations.ParentOf(path));
-        }
+        var confirm = await Dialogs.ShowMessageBoxAsync(L["Delete {0}", n.Name], L["Folder {0} and everything it contains will be deleted. This cannot be undone.", Loc(n)],
+            yesText: L["Delete"], cancelText: L["Cancel"]);
+        if (confirm != true) return;
+        await Run(() => Ops.DeleteFolderAsync(sh, path), L["Folder deleted."], sh, NasOperations.ParentOf(path));
     }
 
     async Task OpenPermissions(Node? n)

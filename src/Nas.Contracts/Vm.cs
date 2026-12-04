@@ -52,7 +52,7 @@ public static partial class Rules
         if (!r.IsoPath.EndsWith(".iso", StringComparison.OrdinalIgnoreCase)) return Msg.F("The installation image must be an .iso file.");
         if (AclRules.ValidateFolderPath(r.IsoPath) is { } e2) return e2;
         if (r.Bios is not ("" or "seabios" or "ovmf") || (r.SecureBoot && r.Bios == "seabios")) return Msg.F("Unknown setting.");
-        if (r.StorageDir is not null && ValidateShareDisk(r.StorageDir) is { } e3) return e3;
+        if (r.StorageDir is not null && ValidateStorageFolder(r.StorageDir) is { } e3) return e3;
         return ValidateBridge(r.Bridge);
     }
 }

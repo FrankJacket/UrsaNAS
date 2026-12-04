@@ -153,8 +153,17 @@ public static partial class Rules
 
     /// <summary>The image file of a virtual machine disk: a .qcow2 file on a mounted drive.</summary>
     public static string? ValidateVmDiskFile(string? path) =>
-        path is not null && path.EndsWith(VmDiskExtension, StringComparison.Ordinal) && ValidateShareDisk(path) is null
-            ? null : Msg.F("Choose the complete path of a disk image (a file ending in {0}) on a mounted drive.", VmDiskExtension);
+        path is not null && path.EndsWith(VmDiskExtension, StringComparison.Ordinal) && ValidateStorageFolder(path) is null
+            ? null : Msg.F("Choose the complete path of a disk image (a file ending in {0}) in a share or on a mounted drive.", VmDiskExtension);
+
+    /// <summary>
+    /// A folder chosen to keep the files of a machine or a container: the full path of a folder, written plainly. The agent checks that
+    /// it exists and is in a share or on a mounted drive.
+    /// </summary>
+    public static string? ValidateStorageFolder(string? dir) =>
+        dir is { Length: > 1 and < 256 } && dir[0] == '/' && !dir.EndsWith('/') && !dir.Contains("//") && !dir.Any(char.IsControl) && !dir.Contains('|')
+            && !dir.Split('/').Skip(1).Any(p => p is "." or "..")
+            ? null : Msg.F("Choose the complete path of a folder in a share or on a mounted drive.");
 
     /// <summary>Dossier de montage d'un disque utilisé comme partage : sous /mnt, /media… comme pour les sauvegardes.</summary>
     public static string? ValidateShareDisk(string? dir) =>

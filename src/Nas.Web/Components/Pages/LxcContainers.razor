@@ -149,7 +149,7 @@ else
     async Task Delete(LxcContainer c)
     {
         var message = L["The container and all the files it holds are deleted for good."];
-        if (c.Dataset is not null)
+        if (c.Dataset is not null || c.Managed)
         {
             // The confirmation must say what else goes: without the list, nothing is deleted.
             try

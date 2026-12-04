@@ -48,7 +48,8 @@ public sealed class BackupJobRow
     {
         var list = IncludeList();
         if (!SubFolders) return list.Length == 0 ? [(Share, "")] : list.Select(p => (Share, p)).ToList();
-        return list.Select(p => { var i = p.IndexOf('/'); return i < 0 ? (p, "") : (p[..i], p[(i + 1)..]); }).ToList();
+        // A line starting with "/" is a whole folder anywhere on the NAS, not a path inside a share.
+        return list.Select(p => { var i = p.IndexOf('/'); return p.StartsWith('/') ? (p, "") : i < 0 ? (p, "") : (p[..i], p[(i + 1)..]); }).ToList();
     }
 
     /// <summary>Remplit <see cref="Share"/> et <see cref="Includes"/> depuis une sélection. Un travail ancien qui ne copie toujours qu'un partage garde son rangement.</summary>
@@ -56,7 +57,7 @@ public sealed class BackupJobRow
     {
         var items = selection.ToList();
         var shares = items.Select(i => i.Share).Distinct(StringComparer.Ordinal).ToList();
-        if (keepLegacy && shares.Count == 1)
+        if (keepLegacy && shares.Count == 1 && !shares[0].StartsWith('/'))
         {
             Share = shares[0];
             Includes = items.Any(i => i.Path.Length == 0) ? "" : string.Join('\n', items.Select(i => i.Path).OrderBy(p => p, StringComparer.Ordinal));

@@ -28,6 +28,28 @@ public class BackupRulesTests
         Assert.Null(BackupRules.Validate(Multi(new BackupSource("docs", null, []), new BackupSource("photos", "tank/photos", [])) with { Snapshot = true }));
     }
 
+    [Fact]
+    public void Une_source_peut_etre_un_dossier_de_nimporte_ou()
+    {
+        BackupJobDef Multi(params BackupSource[] s) => new(1, "N", s, true, "/mnt/usb", "id", "d");
+        Assert.Null(BackupRules.Validate(Multi(new BackupSource("/mnt/disk1/photos", null, []), new BackupSource("docs", null, []))));
+        Assert.NotNull(BackupRules.Validate(Multi(new BackupSource("/mnt/disk1/photos", null, ["a"])))); // un dossier se copie entier
+        Assert.NotNull(BackupRules.Validate(Multi(new BackupSource("/mnt/disk1/../etc", null, []))));
+        Assert.NotNull(BackupRules.Validate(Multi(new BackupSource("/mnt/disk1/photos", null, []), new BackupSource("/mnt/disk1/photos", null, []))));
+    }
+
+    [Fact]
+    public void Chaque_source_a_son_sous_dossier_sur_le_disque()
+    {
+        var a = new BackupSource("docs", null, []);
+        var b = new BackupSource("/mnt/disk1/docs", null, []);
+        var c = new BackupSource("/mnt/disk2/docs", null, []);
+        var job = new BackupJobDef(1, "N", [a, b, c], true, "/mnt/usb", "id", "d");
+        Assert.Equal("docs", BackupRules.DestName(job, a));
+        Assert.Equal("docs-2", BackupRules.DestName(job, b));
+        Assert.Equal("docs-3", BackupRules.DestName(job, c));
+    }
+
     [Theory]
     [InlineData("photos", true)]
     [InlineData("Mes photos 2024", true)]
@@ -188,6 +210,27 @@ public class BackupServiceTests : IDisposable
         var svc = new BackupService(_run, new AclService(_run, users, new GroupService(_run, users), cfg), cfg, NullLogger<BackupService>.Instance, new StubLifetime());
         File.WriteAllText(_mountInfo, $"36 25 8:17 / {_usb} rw - ext4 {device.Replace('\\', '/')} rw\n");
         Assert.Equal("My Disk", svc.ListTargets().Single().Label);
+    }
+
+    [Fact]
+    public void La_racine_d_un_pool_ZFS_est_un_disque_monte_nomme_comme_le_pool()
+    {
+        var zfs = _roots.Replace((char)92, (char)47) + "-zfs";
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Backup:Roots:0"] = _roots.Replace('\\', '/'),
+            ["Backup:MountInfo"] = _mountInfo,
+            ["Zfs:MountRoot"] = zfs,
+        }).Build();
+        var users = new UserService(_run);
+        var svc = new BackupService(_run, new AclService(_run, users, new GroupService(_run, users), cfg), cfg, NullLogger<BackupService>.Instance, new StubLifetime());
+        File.WriteAllText(_mountInfo, $"36 25 0:40 / {zfs}/tank rw - zfs tank rw\n37 25 0:41 / {zfs}/tank/photos rw - zfs tank/photos rw\n");
+
+        var pool = svc.ListTargets().Single(); // the dataset inside the pool is not a drive of its own
+        Assert.Equal(zfs + "/tank", pool.Dir);
+        Assert.Equal("tank", pool.Name);
+        Assert.Equal(zfs + "/tank", svc.ValidatePlace(zfs + "/tank"));
+        Assert.Throws<OperationException>(() => svc.ValidateTarget(zfs + "/tank")); // not for the machines' storage
     }
 
     [Fact]

@@ -322,7 +322,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
             if (c.Dataset is not null) throw new OperationException(Msg.F("The storage location of a container in a ZFS dataset cannot be changed here."));
             if (await StateAsync(name, ct) != "stopped") throw new OperationException(Msg.F("Stop the container before changing its storage location."));
             // A sanity check, not a copy: the container's files must already be in the new folder.
-            if (!backup.IsUnderRoots(s.RootFs!)) throw new OperationException(Msg.F("The storage location must be the folder of the container's files on a mounted drive."));
+            if (!backup.IsInPlaces(s.RootFs!)) throw new OperationException(Msg.F("The storage location must be the folder of the container's files in a share or on a mounted drive."));
             if (new DirectoryInfo(s.RootFs!).LinkTarget is not null || !Directory.Exists(s.RootFs + "/etc"))
                 throw new OperationException(Msg.F("The folder “{0}” does not hold a container's files.", s.RootFs));
         }
@@ -374,7 +374,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
         var rootfs = moved ? s.RootFs! : c.RootFs;
         if (moved)
         {
-            DrivePassage.Open(rootfs + "/x", DrivePassage.Roots); // the container's account must be able to walk down to it
+            DrivePassage.Open(rootfs + "/x", DrivePassage.RootsFor(cfg)); // the container's account must be able to walk down to it
             lines = LxcParser.Set(lines, "lxc.rootfs.path", "dir:" + rootfs);
             changed = true;
         }
@@ -561,8 +561,13 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
                 await Ok("zfs", ["destroy", dataset + "@" + s.Name], "Deleting the snapshot", ct);
             await Ok("zfs", ["destroy", dataset], "Deleting the container's dataset", ct);
         }
-        else if (OwnFolder(config.RootFs, name) is { } folder)
-            try { Directory.Delete(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only when empty
+        else
+        {
+            // The snapshots of a container go with it; the folder around its files is only removed when it is empty.
+            if (config.Managed && Directory.Exists(SnapshotsDir(config.RootFs))) await run.RunAsync("rm", ["-rf", "--", SnapshotsDir(config.RootFs)], ct: ct);
+            if (OwnFolder(config.RootFs, name) is { } folder)
+                try { Directory.Delete(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only when empty
+        }
     }
 
     static bool IsOwnDataset(string dataset, string name)
@@ -572,7 +577,7 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     }
 
     static string? OwnFolder(string rootfs, string name) =>
-        rootfs.EndsWith("/" + Folder + "/" + name + "/rootfs", StringComparison.Ordinal) ? rootfs[..^"/rootfs".Length] : null;
+        rootfs.EndsWith("/" + name + "/rootfs", StringComparison.Ordinal) ? rootfs[..^"/rootfs".Length] : null;
 
     // ---- Creation
 
@@ -602,14 +607,14 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
         return status.Bridges.Contains(bridge) ? bridge : throw new OperationException(Msg.F("The network bridge “{0}” does not exist.", bridge));
     }
 
-    /// <summary>The new folder of a container on a mounted disk.</summary>
+    /// <summary>The new folder of a container, named after it, in a folder of a share or of a mounted disk.</summary>
     string DiskFolderFor(string storageDir, string name)
     {
-        var disk = backup.ValidateTarget(storageDir);
-        var fs = backup.ListTargets().FirstOrDefault(t => t.Dir == disk)?.FileSystem;
+        var parent = backup.ValidateFolder(storageDir);
+        var fs = Holding(parent, Mounts())?.FileSystem;
         if (fs is not null && !LxcRules.FileSystems.Contains(fs))
-            throw new OperationException(Msg.F("A container needs a Linux file system (ext4, XFS or Btrfs); this disk is {0}.", fs));
-        var folder = disk.TrimEnd('/') + "/" + Folder + "/" + name;
+            throw new OperationException(Msg.F("A container needs a Linux file system (ext4, XFS or Btrfs); this folder is on {0}.", fs));
+        var folder = parent + "/" + name;
         return Directory.Exists(folder) ? throw new OperationException(Msg.F("The folder “{0}” already exists.", folder)) : folder;
     }
 

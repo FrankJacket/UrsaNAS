@@ -9,6 +9,10 @@ public static class DrivePassage
 {
     public static readonly string[] Roots = ["/storage", "/mnt", "/media", "/run/media"];
 
+    /// <summary>The drives, and the places where shares live (the share folder, and the ZFS datasets that hold some).</summary>
+    public static string[] RootsFor(IConfiguration cfg)
+        => [.. Roots, (cfg["Samba:ShareRoot"] ?? "/srv/nas").TrimEnd('/'), (cfg["Zfs:MountRoot"] ?? "/srv/zfs").TrimEnd('/')];
+
     public static void Open(string file, IEnumerable<string> roots)
     {
         var path = file.Replace((char)92, '/');
