@@ -123,22 +123,22 @@
                         <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@targetsError</MudAlert>
                     }
 
-                    <MudText Typo="Typo.subtitle2" Class="mt-3">@(IsSnapshot ? L["Datasets"] : L["Pools"])</MudText>
+                    <MudText Typo="Typo.subtitle2" Class="mt-3">@(IsSnapshot ? L["Volumes"] : L["Pools"])</MudText>
                     <div style="max-height:220px; overflow:auto">
                         @foreach (var item in Choices())
                         {
                             var name = item;
-                            <MudCheckBox T="bool" Value="selected.Contains(name)" ValueChanged="v => Toggle(name, v)" Label="@name" Dense="true" Color="Color.Primary" Disabled="busy" Class="d-block" />
+                            <MudCheckBox T="bool" Value="selected.Contains(name)" ValueChanged="v => Toggle(name, v)" Label="@Show(name)" Dense="true" Color="Color.Primary" Disabled="busy" Class="d-block" />
                         }
                     </div>
                     @if (loaded && !Choices().Any())
                     {
-                        <MudText Typo="Typo.body2">@(IsSnapshot ? L["No dataset available. Create one from the Datasets window."] : L["No pools. Create one from the free disks."])</MudText>
+                        <MudText Typo="Typo.body2">@(IsSnapshot ? L["No dataset available. Create one in the Volumes window, on a ZFS pool."] : L["No pools. Create one from the free disks."])</MudText>
                     }
 
                     @if (IsSnapshot)
                     {
-                        <MudNumericField T="int" @bind-Value="task.Keep" Label="@L["Snapshots to keep for each dataset"]" Min="1" Max="1000" HideSpinButtons="true" Disabled="busy" Class="mt-3"
+                        <MudNumericField T="int" @bind-Value="task.Keep" Label="@L["Snapshots to keep for each volume"]" Min="1" Max="1000" HideSpinButtons="true" Disabled="busy" Class="mt-3"
                                          HelperText="@L["Older snapshots created by this task are deleted. Other snapshots are never touched. Child datasets are not included."]" />
                     }
                 }
@@ -362,6 +362,9 @@
         if (!string.IsNullOrEmpty(task.RunAs) && !all.Contains(task.RunAs)) all.Add(task.RunAs);
         return all;
     }
+
+    /// <summary>A dataset is shown as the volume it is: its name, then its pool.</summary>
+    string Show(string target) => IsSnapshot && target.IndexOf('/') is > 0 and var i ? $"{target[(i + 1)..]} ({target[..i]})" : target;
 
     /// <summary>The existing targets, plus the task's targets that no longer exist (so that they can be unticked).</summary>
     IEnumerable<string> Choices()

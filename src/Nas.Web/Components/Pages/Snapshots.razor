@@ -1,0 +1,64 @@
+@page "/snapshots"
+@inherits AutoRefreshBase
+@inject AgentClient Agent
+@inject NasOperations Ops
+@inject IDialogService Dialogs
+@inject ISnackbar Snack
+
+@if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["Snapshots"]</MudText> }
+@if (error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">@error</MudAlert>
+}
+<MudText Typo="Typo.body2" Class="mb-3">@L["Take a snapshot of a ZFS volume from the Volumes window."]</MudText>
+<MudTable Items="snapshots" Hover="true" Dense="true" Loading="@(!loaded)" Class="desk-grow">
+    <HeaderContent><MudTh>@L["Dataset"]</MudTh><MudTh>@L["Snapshot"]</MudTh><MudTh>@L["Created on"]</MudTh><MudTh>@L["Own space"]</MudTh><MudTh></MudTh></HeaderContent>
+    <RowTemplate>
+        <MudTd>@context.Dataset</MudTd>
+        <MudTd>@context.Snapshot</MudTd>
+        <MudTd>@Fmt.Dt(context.Created.UtcDateTime)</MudTd>
+        <MudTd>@Fmt.Size(context.UsedBytes, L.Lang)</MudTd>
+        <MudTd Style="text-align:right">
+            <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" OnClick="() => DeleteSnapshot(context)" />
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent><MudText Class="pa-4">@L["No snapshots."]</MudText></NoRecordsContent>
+</MudTable>
+
+@code {
+    /// <summary>True in a window of the desktop: the title is then the window's.</summary>
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+
+    IReadOnlyList<SnapshotInfo> snapshots = [];
+    string? error;
+    bool loaded;
+
+    protected override async Task LoadAsync()
+    {
+        try
+        {
+            snapshots = await Agent.GetSnapshotsAsync();
+            error = null;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+        loaded = true;
+    }
+
+    async Task DeleteSnapshot(SnapshotInfo s)
+    {
+        var parameters = new DialogParameters<ConfirmNameDialog>
+        {
+            { x => x.Expected, s.Snapshot },
+            { x => x.Message, L["Snapshot {0} will be deleted: you will no longer be able to return to that state.", s.Name] },
+            { x => x.Action, () => Ops.DestroySnapshotAsync(s.Name) },
+        };
+        var dialog = await Dialogs.ShowAsync<ConfirmNameDialog>(L["Delete {0}", s.Name], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(L["Snapshot deleted."], Severity.Success);
+            await LoadAsync();
+        }
+    }
+}

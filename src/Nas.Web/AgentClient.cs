@@ -22,6 +22,15 @@ public class AgentClient(HttpClient http)
     public async Task PrepareDiskAsync(PrepareDiskRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("disks/prepare", req, ct), ct);
 
+    public async Task CreateVolumeAsync(CreateVolumeRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("volumes", req, ct), ct);
+
+    public async Task RenameVolumeAsync(RenameVolumeRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("volumes/rename", req, ct), ct);
+
+    public async Task DeleteVolumeAsync(string mountPoint, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"volumes?mountPoint={Uri.EscapeDataString(mountPoint)}", ct), ct);
+
     public async Task CreatePartitionAsync(CreatePartitionRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("disks/partitions", req, ct), ct);
 
@@ -146,6 +155,16 @@ public class AgentClient(HttpClient http)
 
     // ---- Sauvegardes
     public Task<IReadOnlyList<BackupTarget>> GetBackupTargetsAsync(CancellationToken ct = default) => GetListAsync<BackupTarget>("backup/targets", ct);
+    public Task<IReadOnlyList<VolumeInfo>> GetVolumesAsync(CancellationToken ct = default) => GetListAsync<VolumeInfo>("volumes", ct);
+
+    /// <summary>
+    /// The places to browse and to back up, from the volumes: each drive and the root of each ZFS pool (the other datasets are inside
+    /// their pool). Remote storage is not part of it.
+    /// </summary>
+    public async Task<IReadOnlyList<BackupTarget>> GetDriveRootsAsync(CancellationToken ct = default) =>
+        (await GetVolumesAsync(ct))
+            .Select(v => new BackupTarget(v.MountPoint, v.Devices.FirstOrDefault(), v.FileSystem, v.TotalBytes, v.FreeBytes, null, false, v.Name))
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
     public async Task<BackupDiskStatus> CheckBackupDiskAsync(string dir, string? id, CancellationToken ct = default)
     {

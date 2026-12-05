@@ -130,11 +130,14 @@
     static Color HealthColor(string h) => h switch { "ONLINE" => Color.Success, "DEGRADED" => Color.Warning, _ => Color.Error };
     string HealthText(string h) => h switch { "ONLINE" => L["Online"], "DEGRADED" => L["Degraded"], "FAULTED" => L["Faulted"], _ => h };
 
-    /// <summary>Un disque est libre s'il n'est monté nulle part et si aucun pool ne l'utilise (ou l'une de ses partitions).</summary>
+    /// <summary>
+    /// Un disque est libre s'il n'est monté nulle part, s'il n'est pas membre d'un système de fichiers Btrfs sur plusieurs disques
+    /// (un miroir, dont un seul disque est monté) et si aucun pool ne l'utilise (ou l'une de ses partitions).
+    /// </summary>
     IReadOnlyList<DiskInfo> FreeDisks()
     {
         var used = pools.SelectMany(p => p.Devices).Select(d => d.Name).ToHashSet();
-        return disks.Where(d => d.MountPoints.Count == 0 && !used.Any(u => u == d.Name || (u.StartsWith(d.Name, StringComparison.Ordinal) && u[d.Name.Length..].All(char.IsDigit)))).ToList();
+        return disks.Where(d => d.MountPoints.Count == 0 && d.MemberOf is null && !used.Any(u => u == d.Name || (u.StartsWith(d.Name, StringComparison.Ordinal) && u[d.Name.Length..].All(char.IsDigit)))).ToList();
     }
 
     async Task Create()

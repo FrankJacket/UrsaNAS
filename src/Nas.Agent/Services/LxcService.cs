@@ -573,7 +573,9 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     static bool IsOwnDataset(string dataset, string name)
     {
         var parts = dataset.Split('/');
-        return parts.Length == 3 && Rules.ValidatePoolName(parts[0]) is null && parts[1] == Folder && parts[2] == name;
+        // pool/ursanas-lxc/name, or volume/ursanas-lxc/name when the container lives on a ZFS volume (a dataset of the pool).
+        return parts.Length >= 3 && parts[^2] == Folder && parts[^1] == name
+            && (parts.Length == 3 ? Rules.ValidatePoolName(parts[0]) : Rules.ValidateDatasetName(string.Join('/', parts[..^2]))) is null;
     }
 
     static string? OwnFolder(string rootfs, string name) =>
@@ -610,6 +612,12 @@ public sealed partial class LxcService(ICommandRunner run, VmService vm, BackupS
     /// <summary>The new folder of a container, named after it, in a folder of a share or of a mounted disk.</summary>
     string DiskFolderFor(string storageDir, string name)
     {
+        // On a volume the containers go in its ursanas-lxc folder, not at its root: that folder is created here.
+        if (Path.GetFileName(storageDir.TrimEnd('/')) == Folder && Path.GetDirectoryName(storageDir.TrimEnd('/'))?.Replace('\\', '/') is { Length: > 0 } volume)
+        {
+            var root = backup.ValidateFolder(volume);
+            Directory.CreateDirectory(root + "/" + Folder);
+        }
         var parent = backup.ValidateFolder(storageDir);
         var fs = Holding(parent, Mounts())?.FileSystem;
         if (fs is not null && !LxcRules.FileSystems.Contains(fs))

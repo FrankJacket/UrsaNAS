@@ -1,0 +1,144 @@
+@* Creates a volume: on one free disk, on two disks in a Btrfs mirror, or as a dataset of a ZFS pool. *@
+@inject AgentClient Agent
+@inject DiskOperations Ops
+@inject NasOperations ZfsOps
+
+<MudDialog>
+    <DialogContent>
+        @if (error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert>
+        }
+        @if (kind == VolumeKinds.Zfs) { }
+        else if (UsesFreeSpace)
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-3">@L["The volume is created in the free space of the disk: what the disk already holds is not touched."]</MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-3">@L["Everything on the chosen disks will be erased."]</MudAlert>
+        }
+        <MudTextField @bind-Value="name" Label="@L["Volume name"]" Disabled="busy" AutoFocus="true"
+                      HelperText="@(kind == VolumeKinds.Zfs ? L["Letters, digits, - and _. The volume is a dataset of the pool, mounted inside it."] : L["1 to 11 characters: letters, digits, - and _. The volume is mounted as /storage/name."])" />
+        <MudSelect T="string" @bind-Value="kind" Label="@L["Type"]" Class="mt-2" Disabled="busy">
+            <MudSelectItem T="string" Value="@VolumeKinds.Disk">@L["Single disk"]</MudSelectItem>
+            <MudSelectItem T="string" Value="@VolumeKinds.Btrfs">@L["Mirror (two disks, Btrfs)"]</MudSelectItem>
+            <MudSelectItem T="string" Value="@VolumeKinds.Zfs" Disabled="@(pools.Count == 0)">@L["ZFS pool (dataset)"]</MudSelectItem>
+        </MudSelect>
+        @if (kind == VolumeKinds.Disk)
+        {
+            <MudSelect T="string" @bind-Value="fs" Label="@L["File system"]" Class="mt-2" Disabled="busy">
+                @foreach (var f in available.Where(f => f is "ext4" or "btrfs"))
+                {
+                    <MudSelectItem T="string" Value="@f">@f</MudSelectItem>
+                }
+            </MudSelect>
+        }
+        @if (kind == VolumeKinds.Zfs)
+        {
+            <MudSelect T="string" @bind-Value="pool" Label="@L["Pool"]" Class="mt-2" Disabled="busy">
+                @foreach (var p in pools)
+                {
+                    <MudSelectItem T="string" Value="@p.Name">@p.Name</MudSelectItem>
+                }
+            </MudSelect>
+        }
+        else
+        {
+        <MudSelect T="string" @bind-Value="first" Label="@(kind == VolumeKinds.Disk ? L["Disk"] : L["First disk"])" Class="mt-2" Disabled="busy"
+                   HelperText="@(free.Count == 0 ? L["No free disk."] : null)">
+            @foreach (var d in free)
+            {
+                <MudSelectItem T="string" Value="@d.Path">@Describe(d)</MudSelectItem>
+            }
+        </MudSelect>
+        }
+        @if (kind == VolumeKinds.Disk)
+        {
+            <MudNumericField T="double?" @bind-Value="sizeGb" Label="@L["Size (GB)"]" Min="0.1" Max="@MaxGb" HideSpinButtons="true" Class="mt-2" Disabled="busy"
+                             HelperText="@L["Leave empty to use the whole disk."]" />
+        }
+        @if (kind == VolumeKinds.Btrfs)
+        {
+            <MudSelect T="string" @bind-Value="second" Label="@L["Second disk"]" Class="mt-2" Disabled="busy">
+                @foreach (var d in free.Where(d => d.Path != first))
+                {
+                    <MudSelectItem T="string" Value="@d.Path">@Describe(d)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudText Typo="Typo.caption" Class="d-block">@L["Both disks hold the same data: the volume keeps working if one of them fails. Its size is that of the smaller disk."]</MudText>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
+        <MudButton Color="@(kind == VolumeKinds.Zfs ? Color.Primary : Color.Error)" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || !Ready)">@(busy ? L["In progress…"] : L["Create"])</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] IMudDialogInstance Dialog { get; set; } = default!;
+
+    IReadOnlyList<string> available = [];
+    List<DiskInfo> free = [], disks = [];
+    string name = "", kind = VolumeKinds.Disk, fs = "", first = "", second = "";
+    string pool = "";
+    IReadOnlyList<PoolInfo> pools = [];
+    double? sizeGb;
+    string? error;
+    bool busy;
+
+    DiskInfo? Chosen => disks.FirstOrDefault(d => d.Path == first);
+
+    /// <summary>A disk that already has partitions and free space: the volume goes in that space, nothing is erased.</summary>
+    static bool HasFreeSpace(DiskInfo d) => d.Partitions is { Count: > 0 } && d.UnallocatedBytes >= (64L << 20);
+
+    bool UsesFreeSpace => kind == VolumeKinds.Disk && Chosen is { } c && HasFreeSpace(c);
+
+    /// <summary>The most the volume can take, in GB (one decimal, rounded down): the free space of a partitioned disk, else the whole disk.</summary>
+    double? MaxGb => Chosen is { } d ? Math.Floor((HasFreeSpace(d) ? d.UnallocatedBytes : d.SizeBytes) / (double)(1L << 30) * 10) / 10 : null;
+
+    bool Ready => name.Trim().Length > 0 && (kind == VolumeKinds.Zfs ? pool.Length > 0 : first.Length > 0 && (kind == VolumeKinds.Disk ? fs.Length > 0 : second.Length > 0 && second != first));
+
+    string Describe(DiskInfo d) => HasFreeSpace(d)
+        ? L["{0} — {1} free", d.Name, Fmt.Size(d.UnallocatedBytes, L.Lang)]
+        : string.Join(" — ", new[] { d.Name, Fmt.Size(d.SizeBytes, L.Lang), d.Model }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // ZFS is optional: without a pool the type is simply not offered.
+            try { pools = await Agent.GetPoolsAsync(); pool = pools.FirstOrDefault()?.Name ?? ""; }
+            catch (AgentException) { }
+            available = await Agent.GetFilesystemsAsync();
+            fs = available.Contains("ext4") ? "ext4" : available.FirstOrDefault(f => f is "btrfs") ?? "";
+            disks = (await Agent.GetDisksAsync()).OrderBy(d => d.Name, StringComparer.Ordinal).ToList();
+            // A free disk, or a disk with room left after its partitions (even when one of them is mounted: nothing of it is touched).
+            free = disks.Where(d => d.Busy is null || HasFreeSpace(d)).ToList();
+        }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
+    }
+
+    async Task Save()
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            if (kind == VolumeKinds.Zfs)
+            {
+                await ZfsOps.CreateDatasetAsync($"{pool}/{name.Trim()}");
+                Dialog.Close(DialogResult.Ok(true));
+                return;
+            }
+            var disks = kind == VolumeKinds.Disk ? new[] { first } : new[] { first, second };
+            long? sizeMb = kind == VolumeKinds.Disk && sizeGb is { } gb ? (long)Math.Round(gb * 1024) : null;
+            await Ops.CreateVolumeAsync(new CreateVolumeRequest(name.Trim(), kind, kind == VolumeKinds.Disk ? fs : "btrfs", disks, sizeMb));
+            Dialog.Close(DialogResult.Ok(true));
+            return;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (HttpRequestException) { error = L["Agent unreachable."]; }
+        busy = false;
+    }
+}

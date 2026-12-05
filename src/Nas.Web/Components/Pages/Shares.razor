@@ -15,22 +15,14 @@
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Sync" OnClick="Reapply">@L["Reapply"]</MudButton>
 </MudStack>
 <MudTable Items="shares" Class="desk-grow" Hover="true" Dense="true" Loading="@(!loaded)">
-    <HeaderContent><MudTh>@L["Name"]</MudTh><MudTh>@L["Folder"]</MudTh><MudTh>@L["Access"]</MudTh><MudTh>@L["Protocols"]</MudTh><MudTh>@L["Description"]</MudTh><MudTh></MudTh></HeaderContent>
+    <HeaderContent><MudTh>@L["Name"]</MudTh><MudTh>@L["Volume"]</MudTh><MudTh>@L["Access"]</MudTh><MudTh>@L["Protocols"]</MudTh><MudTh>@L["Description"]</MudTh><MudTh></MudTh></HeaderContent>
     <RowTemplate>
         <MudTd>@context.Name</MudTd>
         <MudTd>
-            <code>@PathOf(context)</code>
-            @if (context.Dataset is not null)
+            @VolumeName(context)
+            @if (context.Disk is not null && volumes is not null && VolumeOf(context) is null)
             {
-                <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2">ZFS</MudChip>
-            }
-            else if (context.Disk is not null)
-            {
-                <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2">@L["Disk"]</MudChip>
-                @if (mountedDisks is not null && !mountedDisks.Contains(context.Disk))
-                {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Error" Class="ml-1">@L["Folder not found: edit the share to choose the disk again"]</MudChip>
-                }
+                <MudChip T="string" Size="Size.Small" Color="Color.Error" Class="ml-2">@L["Volume not found: edit the share to choose it again"]</MudChip>
             }
         </MudTd>
         <MudTd>
@@ -56,38 +48,23 @@
     [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
 
     List<ShareDef> shares = new();
-    Dictionary<string, string> mountpoints = new();
+    IReadOnlyList<VolumeInfo>? volumes; // null when the NAS could not say
     bool loaded;
-    HashSet<string>? mountedDisks; // folders where a disk is mounted; null when the NAS could not say
 
     protected override async Task LoadAsync()
     {
         shares = await Repo.GetSharesAsync();
-        await LoadDatasetsAsync();
-        try
-        {
-            mountedDisks = (await Agent.GetDisksAsync()).SelectMany(d => d.MountPoints.Concat(d.Partitions?.SelectMany(p => p.MountPoints) ?? [])).ToHashSet();
-        }
-        catch (Exception e) when (e is AgentException or HttpRequestException) { mountedDisks = null; }
+        try { volumes = await Agent.GetVolumesAsync(); }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { volumes = null; }
         loaded = true;
     }
 
-    /// <summary>Jeux de données ZFS et leur point de montage ; vide si ZFS est absent ou l'agent injoignable.</summary>
-    async Task<IReadOnlyList<DatasetInfo>> LoadDatasetsAsync()
-    {
-        try
-        {
-            var list = await Agent.GetDatasetsAsync();
-            mountpoints = list.ToDictionary(d => d.Name, d => d.Mountpoint);
-            return list;
-        }
-        catch (AgentException) { }
-        catch (HttpRequestException) { }
-        return [];
-    }
+    static string VolumeLabel(VolumeInfo v) => v.Kind == VolumeKinds.Zfs ? $"{VolumeBuilder.ShortName(v)} ({v.Group})" : v.Name;
 
-    string PathOf(ShareDef s) =>
-        s.Disk ?? (s.Dataset is null ? $"/srv/nas/{s.Name}" : mountpoints.GetValueOrDefault(s.Dataset, s.Dataset));
+    VolumeInfo? VolumeOf(ShareDef s) => volumes?.FirstOrDefault(v => s.Dataset is not null ? v.Name == s.Dataset : s.Disk is not null && v.MountPoint == s.Disk);
+
+    /// <summary>The volume a share is on, by its name (an older share on the folder of the NAS has none).</summary>
+    string VolumeName(ShareDef s) => VolumeOf(s) is { } v ? VolumeLabel(v) : s.Dataset ?? s.Disk ?? L["Folder of the NAS"];
 
     static readonly DialogOptions Options = new() { MaxWidth = MaxWidth.Large,FullWidth = true, CloseButton = true, BackdropClick = false };
 
@@ -104,36 +81,25 @@
     async Task ShowDialog(ShareDef? existing, string title, int startTab = 0)
     {
         if (await UserNames() is not { } users) return;
-        // Seuls les jeux de données (pas la racine d'un pool) que aucun autre partage n'utilise.
-        var taken = shares.Where(s => s.Dataset is not null && s.Name != existing?.Name).Select(s => s.Dataset!).ToHashSet();
-        var free = (await LoadDatasetsAsync()).Select(d => d.Name).Where(n => n.Contains('/') && !taken.Contains(n) && !LxcRules.IsStorageDataset(n)).ToList();
+        // A share is made on a volume (its root): the volumes no other share uses, and the one this share is on.
+        var takenDatasets = shares.Where(s => s.Dataset is not null && s.Name != existing?.Name).Select(s => s.Dataset!).ToHashSet();
         var takenDisks = shares.Where(s => s.Disk is not null && s.Name != existing?.Name).Select(s => s.Disk!).ToHashSet();
-        var freeDisks = new List<string>();
-        var diskFs = new Dictionary<string, string?>();
-        var diskNames = new Dictionary<string, string?>();
-        string? missingDisk = null;
-        try
+        var choices = new List<ShareVolume>();
+        foreach (var v in volumes ?? [])
         {
-            var disks = await Agent.GetDisksAsync();
-            freeDisks = disks.SelectMany(d => d.MountPoints.Concat(d.Partitions?.SelectMany(p => p.MountPoints) ?? []))
-                .Where(m => Rules.ValidateShareDisk(m) is null && !takenDisks.Contains(m)).Distinct().Order().ToList();
-            // The disk this share uses now stays in the list, even if it is no longer mounted there (the disk was mounted elsewhere).
-            if (existing?.Disk is { } own && !freeDisks.Contains(own)) { freeDisks.Add(own); missingDisk = own; }
-            foreach (var m in freeDisks)
+            if (v.Kind == VolumeKinds.Zfs)
             {
-                diskFs[m] = Rules.FsTypeOfMount(disks, m);
-                diskNames[m] = disks.SelectMany(d => d.Partitions ?? []).FirstOrDefault(p => p.MountPoints.Contains(m))?.Label;
+                if (!takenDatasets.Contains(v.Name)) choices.Add(new(v.Name, VolumeLabel(v), v.FileSystem));
             }
+            else if (Rules.ValidateShareDisk(v.MountPoint) is null && !takenDisks.Contains(v.MountPoint))
+                choices.Add(new(ShareVolume.DiskPrefix + v.MountPoint, VolumeLabel(v), v.FileSystem));
         }
-        catch (HttpRequestException) { }
-        IReadOnlyList<string> pools = [];
-        try { pools = (await Agent.GetPoolsAsync()).Select(p => p.Name).ToList(); }
-        catch (AgentException) { }
-        catch (HttpRequestException) { }
+        // The disk this share uses now stays in the list, even if it is no longer mounted there.
+        if (existing?.Disk is { } own && !choices.Any(c => c.Value == ShareVolume.DiskPrefix + own))
+            choices.Add(new(ShareVolume.DiskPrefix + own, L["{0} — not found", own], null));
         var parameters = new DialogParameters<ShareDialog>
         {
-            { x => x.Existing, existing }, { x => x.Users, users }, { x => x.Datasets, free }, { x => x.Pools, pools }, { x => x.Disks, freeDisks },
-            { x => x.DiskFs, diskFs }, { x => x.DiskNames, diskNames }, { x => x.MissingDisk, missingDisk }, { x => x.StartTab, startTab },
+            { x => x.Existing, existing }, { x => x.Users, users }, { x => x.Choices, choices }, { x => x.StartTab, startTab },
         };
         var dialog = await Dialogs.ShowAsync<ShareDialog>(title, parameters, Options);
         if (await dialog.Result is { Canceled: false }) Snack.Add(L["Share saved."], Severity.Success);
@@ -143,7 +109,7 @@
     async Task Delete(ShareDef s)
     {
         var ok = await Dialogs.ShowMessageBoxAsync(L["Delete share {0}?", s.Name],
-            L["The share is no longer reachable over the network. Files remain in {0}.", PathOf(s)],
+            L["The share is no longer reachable over the network. The files remain on the volume {0}.", VolumeName(s)],
             yesText: L["Delete"], cancelText: L["Cancel"]);
         if (ok != true) return;
         await Run(() => Ops.DeleteShareAsync(s.Name), L["Share {0} deleted.", s.Name]);

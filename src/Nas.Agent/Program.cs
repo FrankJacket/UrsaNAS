@@ -128,8 +128,24 @@ public partial class Program
         app.MapGet("/disks", async (IDiskProvider disks, CancellationToken ct) => Results.Ok(await disks.ListAsync(ct)));
 
         app.MapGet("/disks/filesystems", (DiskService d) => Results.Ok(d.Filesystems()));
+        // The volumes: the one list that the folder pickers, the backups and the Volumes window all read.
+        app.MapGet("/volumes", async (IDiskProvider disks, BackupService b, ZfsService z, CancellationToken ct) =>
+        {
+            IReadOnlyList<PoolInfo> pools = [];
+            IReadOnlyList<DatasetInfo> datasets = [];
+            // ZFS is optional: without it the volumes are the drives only.
+            try { pools = await z.ListPoolsAsync(ct); datasets = await z.ListDatasetsAsync(ct); }
+            catch (Exception e) when (e is OperationException or System.ComponentModel.Win32Exception) { }
+            return Results.Ok(VolumeBuilder.Build(await disks.ListAsync(ct), b.ListTargets(), pools, datasets));
+        });
         app.MapPost("/disks/prepare", (PrepareDiskRequest r, DiskService d, CancellationToken ct) =>
             Read(async () => { await d.PrepareDiskAsync(r, ct); return Results.NoContent(); }));
+        app.MapPost("/volumes", (CreateVolumeRequest r, DiskService d, CancellationToken ct) =>
+            Read(async () => { await d.CreateVolumeAsync(r, ct); return Results.NoContent(); }));
+        app.MapPost("/volumes/rename", (RenameVolumeRequest r, DiskService d, CancellationToken ct) =>
+            Read(async () => { await d.RenameVolumeAsync(r, ct); return Results.NoContent(); }));
+        app.MapDelete("/volumes", (string mountPoint, DiskService d, CancellationToken ct) =>
+            Read(async () => { await d.DeleteVolumeAsync(mountPoint, ct); return Results.NoContent(); }));
         app.MapPost("/disks/partitions", (CreatePartitionRequest r, DiskService d, CancellationToken ct) =>
             Read(async () => { await d.CreatePartitionAsync(r, ct); return Results.NoContent(); }));
         app.MapPost("/disks/wipe", (WipeDiskRequest r, DiskService d, CancellationToken ct) =>

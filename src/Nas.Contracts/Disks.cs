@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Nas.Contracts;
 
 /// <summary>Efface un disque libre et y crée une partition GPT unique, formatée.</summary>
-public sealed record PrepareDiskRequest(string Disk, string Fs, string? Label);
+/// <summary><c>SizeMb</c> null: the partition takes the whole disk.</summary>
+public sealed record PrepareDiskRequest(string Disk, string Fs, string? Label, long? SizeMb = null);
 public sealed record WipeDiskRequest(string Disk);
 /// <summary>Crée une partition dans l'espace non alloué d'un disque (sans rien effacer). <c>SizeMb</c> null : tout l'espace restant.</summary>
 public sealed record CreatePartitionRequest(string Disk, long? SizeMb, string Fs, string? Label);

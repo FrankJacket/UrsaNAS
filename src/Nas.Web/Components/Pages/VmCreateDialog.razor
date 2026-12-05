@@ -1,5 +1,4 @@
 @inject AgentClient Agent
-@inject Repo Repo
 @inject VmOperations Ops
 
 <MudDialog>
@@ -15,7 +14,7 @@
             <MudNumericField T="int" @bind-Value="diskGb" Label="@L["Disk (GB)"]" Min="1" HideSpinButtons="true" Disabled="busy" />
         </MudStack>
         <MudSelect T="string" @bind-Value="iso" Label="@L["Installation image (.iso)"]" Class="mt-2" Disabled="busy"
-                   HelperText="@(isos.Count == 0 && loaded ? L["No .iso file found in the shares or on the mounted disks. Copy one with the File Manager or Windows."] : null)">
+                   HelperText="@(isos.Count == 0 && loaded ? L["No .iso file found on the volumes. Copy one with the File Manager or Windows."] : null)">
             @foreach (var i in isos)
             {
                 <MudSelectItem T="string" Value="@Key(i)">@(Place(i.Location) + "/" + i.Path) (@Fmt.Size(i.SizeBytes, L.Lang))</MudSelectItem>
@@ -60,7 +59,7 @@
     protected override async Task OnInitializedAsync()
     {
         if (Bridges.Count > 0) bridge = Bridges[0];
-        try { isos = await Agent.GetIsosAsync((await Repo.GetSharesAsync()).Select(s => s.Name)); }
+        try { isos = await Agent.GetIsosAsync([]); }
         catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
         loaded = true;
     }

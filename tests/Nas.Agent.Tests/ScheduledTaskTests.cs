@@ -233,6 +233,8 @@ sealed class FakeZfsAgentHandler : HttpMessageHandler
                 return Json(new PathInfo(!FolderGone, !FolderGone));
             case ("GET", "backup/targets"):
                 return Json(new[] { new BackupTarget("/mnt/disk", null, "ext4", 100, 50, null) });
+            case ("GET", "volumes"):
+                return Json(new[] { new VolumeInfo("disk", VolumeKinds.Disk, "/mnt/disk", "ext4", 100, 50, []) });
             case ("GET", "remote"):
                 return Json(Array.Empty<RemoteStorage>());
             case ("GET", "lxc/jobs"):

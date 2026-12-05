@@ -80,7 +80,7 @@ public class NasPaths(IDialogService dialogs, AgentClient agent, Repo repo, Loc 
             try { places.Add((share.Name, await agent.GetShareRootAsync(share.Name))); }
             catch (AgentException) { } // a share Samba no longer knows
         }
-        places.AddRange((await agent.GetBackupTargetsAsync()).Where(t => !t.Remote).Select(t => (t.Dir, t.Dir)));
+        places.AddRange((await agent.GetDriveRootsAsync()).Select(t => (t.Dir, t.Dir)));
         if (remotes) places.AddRange((await agent.GetRemotesAsync()).Where(r => r.Mounted).Select(r => (r.MountPoint, r.MountPoint)));
         return Locate(path, places) ?? throw new AgentException(Msg.F("“{0}” is not in a share or on a mounted drive.", path));
     }

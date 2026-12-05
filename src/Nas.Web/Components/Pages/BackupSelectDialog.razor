@@ -84,8 +84,7 @@
         try
         {
             // The mounted drives (internal ones and the ZFS pools included), by their real path.
-            roots = (await Agent.GetBackupTargetsAsync()).Where(t => !t.Remote)
-                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).Select(t => new Node { Share = t.Dir, Name = t.Name }).ToList();
+            roots = (await Agent.GetDriveRootsAsync()).Select(t => new Node { Share = t.Dir, Name = t.Name }).ToList();
         }
         catch (AgentException e) { error = L.Translate(e.Message); }
         catch (HttpRequestException) { error = L["Agent unreachable."]; }

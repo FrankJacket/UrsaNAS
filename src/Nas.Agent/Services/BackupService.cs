@@ -94,6 +94,25 @@ public sealed class BackupService
         return null;
     }
 
+    /// <summary>
+    /// The label of a Btrfs file system, read from /sys/fs/btrfs/&lt;uuid&gt;/label: found from any of its devices, and up to date at once
+    /// (the links of /dev/disk/by-label follow udev and name only one device of a Btrfs spread over several).
+    /// </summary>
+    string? BtrfsLabelOf(string? device)
+    {
+        var root = _cfg["Backup:BtrfsSys"] ?? "/sys/fs/btrfs";
+        if (string.IsNullOrEmpty(device) || !Directory.Exists(root)) return null;
+        var name = Path.GetFileName(device);
+        foreach (var fs in Directory.EnumerateDirectories(root))
+        {
+            if (!Directory.Exists(Path.Combine(fs, "devices", name))) continue;
+            var file = Path.Combine(fs, "label");
+            try { return File.Exists(file) && File.ReadAllText(file).Trim() is { Length: > 0 } t ? t : null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        return null;
+    }
+
     /// <summary>Normalise et vérifie un dossier cible : sous une racine autorisée et, sauf en développement, point de montage.</summary>
     public string ValidateTarget(string? dir) => ValidateTarget(dir, allowRemote: false);
 
@@ -131,6 +150,9 @@ public sealed class BackupService
     /// <summary>The root of a ZFS pool (<c>Zfs:MountRoot</c>/name): it counts as a permanent mounted drive.</summary>
     bool IsPoolRoot(string path) => path.StartsWith(ZfsRoot + "/", StringComparison.Ordinal) && path.IndexOf('/', ZfsRoot.Length + 1) < 0;
 
+    /// <summary>A pool or any dataset of a pool (<c>Zfs:MountRoot</c>/pool/…): a volume, mounted as a folder of its own.</summary>
+    bool IsZfsMount(string path) => path.StartsWith(ZfsRoot + "/", StringComparison.Ordinal);
+
     string ValidateTarget(string? dir, bool allowRemote)
     {
         var roots = allowRemote ? Roots.Append(RemoteRoot).ToList() : Roots;
@@ -139,7 +161,7 @@ public sealed class BackupService
         // « .. », « . » et « // » changent le chemin normalisé : refusés. (Antislash unifiés pour que les tests tournent aussi sous Windows.)
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)).Replace('\\', '/');
         if (!string.Equals(full, Path.TrimEndingDirectorySeparator(dir).Replace('\\', '/'), StringComparison.Ordinal)) throw bad;
-        if (!roots.Any(r => full.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal)) && !(allowRemote && IsPoolRoot(full))) throw bad;
+        if (!roots.Any(r => full.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal)) && !(allowRemote && IsZfsMount(full))) throw bad;
         if (RequireMount ? !Mounts().Any(m => m.MountPoint == full) : !Directory.Exists(full)) throw bad;
         return full;
     }
@@ -164,7 +186,7 @@ public sealed class BackupService
             // Un serveur distant qui ne répond plus ne doit pas bloquer l'agent : on n'attend sa réponse que quelques secondes.
             if (remote) { var task = Task.Run(Probe); if (!task.Wait(TimeSpan.FromSeconds(4))) { total = free = 0; marker = null; } }
             else Probe();
-            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote, pool ? m.MountPoint[(m.MountPoint.LastIndexOf('/') + 1)..] : remote ? null : LabelOf(m.Device)));
+            list.Add(new BackupTarget(m.MountPoint, m.Device, m.FileSystem, total, free, marker, remote, pool ? m.MountPoint[(m.MountPoint.LastIndexOf('/') + 1)..] : remote ? null : (m.FileSystem == "btrfs" ? BtrfsLabelOf(m.Device) : null) ?? LabelOf(m.Device)));
         }
         return list.OrderBy(t => t.Dir, StringComparer.Ordinal).ToList();
     }

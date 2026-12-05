@@ -27,7 +27,8 @@ public class LxcRulesTests
         Assert.NotNull(LxcRules.ValidateCreate(new("web", "-d", "trixie")));
         Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "")));
         Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "trixie", StorageDir: "/mnt/a", Pool: "tank")));
-        Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank/x")));
+        Assert.NotNull(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank/-x")));
+        Assert.Null(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank/photos"))); // a ZFS volume: a dataset of a pool
         Assert.Null(LxcRules.ValidateCreate(new("web", "debian", "trixie", Pool: "tank", Bridge: "br0")));
     }
 
@@ -781,6 +782,16 @@ public partial class LxcServiceTests : IDisposable
         await Assert.ThrowsAsync<OperationException>(() => _svc.CreateAsync(new("db", "debian", "trixie", StorageDir: parent)));
         Assert.False(Directory.Exists(parent + "/db"));
         Assert.True(Directory.Exists(parent + "/web"));
+    }
+
+    [Fact]
+    public async Task On_a_volume_the_container_goes_in_its_ursanas_lxc_folder_not_at_its_root()
+    {
+        var volume = _dir + "/mnt/disk1";
+        Directory.CreateDirectory(volume);
+        await _svc.CreateAsync(new("web", "debian", "trixie", StorageDir: volume + "/ursanas-lxc"));
+        Assert.Contains("--dir=" + volume + "/ursanas-lxc/web/rootfs", Commands("sh").Single());
+        Assert.False(Directory.Exists(volume + "/web"));
     }
 
     [Fact]

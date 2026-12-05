@@ -33,19 +33,14 @@
                 <MudSelectItem T="string" Value="@b">@L["Bridge {0} (local network)", b]</MudSelectItem>
             }
         </MudSelect>
-        <MudSelect T="string" @bind-Value="storage" Label="@L["Storage location"]" Class="mt-2" Disabled="busy">
+        <MudSelect T="string" @bind-Value="storage" Label="@L["Volume"]" Class="mt-2" Disabled="busy"
+                   HelperText="@L["The container gets its own folder, named after it, on the volume."]">
             <MudSelectItem T="string" Value="@("")">@L["System disk (default folder)"]</MudSelectItem>
-            @foreach (var p in pools)
+            @foreach (var v in volumes)
             {
-                <MudSelectItem T="string" Value="@("pool:" + p.Name)">@L["ZFS pool {0} ({1} free)", p.Name, Fmt.Size(p.FreeBytes, L.Lang)]</MudSelectItem>
+                <MudSelectItem T="string" Value="@(v.Kind == VolumeKinds.Zfs ? "pool:" + v.Name : "dir:" + v.MountPoint)">@L["{0} ({1} free)", VolumeBuilder.ShortName(v) + (v.Kind == VolumeKinds.Zfs ? " · " + v.Group : ""), Fmt.Size(v.FreeBytes, L.Lang)]</MudSelectItem>
             }
-            <MudSelectItem T="string" Value="@("folder")">@L["A folder of a share or of a disk"]</MudSelectItem>
         </MudSelect>
-        @if (storage == "folder")
-        {
-            <NasPathField @bind-Value="storageFolder" Label="@L["Folder"]" Class="mt-2" Disabled="busy" />
-            <MudText Typo="Typo.caption" Class="d-block">@L["The container gets its own folder, named after it, inside this one. You can create a folder in the window."]</MudText>
-        }
         <MudCheckBox T="bool" @bind-Value="privileged" Label="@L["Privileged container"]" Disabled="busy" Class="mt-2" />
         @if (privileged)
         {
@@ -59,7 +54,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()" Disabled="busy">@L["Cancel"]</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || name.Trim().Length == 0 || release.Length == 0 || (!Nat && bridge.Length == 0) || (storage == "folder" && storageFolder.Length == 0))">@(busy ? L["In progress…"] : L["Create"])</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save" Disabled="@(busy || name.Trim().Length == 0 || release.Length == 0 || (!Nat && bridge.Length == 0))">@(busy ? L["In progress…"] : L["Create"])</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -70,10 +65,11 @@
     /// <summary>The copy of an image the container is made from, when asked from the list of images.</summary>
     [Parameter] public LxcCachedImage? Image { get; set; }
 
-    string name = "", distribution = "", release = "", bridge = "", storage = "", storageFolder = "";
+    string name = "", distribution = "", release = "", bridge = "", storage = "";
     bool privileged, busy;
     IReadOnlyList<LxcImage> images = [];
-    IReadOnlyList<PoolInfo> pools = [];
+    IReadOnlyList<VolumeInfo> volumes = [];
+
     string? error;
 
     protected override async Task OnInitializedAsync()
@@ -90,8 +86,8 @@
             }
         }
         catch (Exception e) when (e is AgentException or HttpRequestException) { error = e is AgentException a ? L.Translate(a.Message) : L["Agent unreachable."]; }
-        // ZFS is optional: without it, the system disk or a folder.
-        try { pools = await Agent.GetPoolsAsync(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
+        // The volumes where the container can live (ZFS is optional).
+        try { volumes = (await Agent.GetVolumesAsync()).Where(v => v.Kind == VolumeKinds.Zfs || (Rules.ValidateShareDisk(v.MountPoint) is null && LxcRules.FileSystems.Contains(v.FileSystem ?? ""))).ToList(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
     }
 
     // Release names do not tell which one is the newest: Debian and Ubuntu propose the one UrsaNAS runs on, the others the last of the list.
@@ -115,7 +111,7 @@
         try
         {
             await Ops.CreateAsync(new CreateLxcRequest(name.Trim(), distribution, release, privileged, bridge.Length == 0 ? null : bridge,
-                storage == "folder" && storageFolder.Length > 0 ? storageFolder : null,
+                storage.StartsWith("dir:", StringComparison.Ordinal) ? storage[4..] + "/" + LxcRules.StorageFolder : null,
                 storage.StartsWith("pool:", StringComparison.Ordinal) ? storage[5..] : null));
             Dialog.Close(DialogResult.Ok(true));
             return;

@@ -158,6 +158,17 @@ public class ZfsServiceTests
     }
 
     [Fact]
+    public async Task Refuse_un_disque_membre_d_un_btrfs_sur_plusieurs_disques()
+    {
+        // Only sdc of the mirror is mounted: sdd shows no mount point of its own, yet it holds half of the volume.
+        _disks[2] = _disks[2] with { MountPoints = ["/storage/mirror"], MemberOf = "/storage/mirror", Busy = "mirror" };
+        _disks[3] = _disks[3] with { MemberOf = "/storage/mirror", Busy = "This device belongs to the Btrfs file system mounted on /storage/mirror, made of several devices." };
+        var ex = await Assert.ThrowsAsync<OperationException>(() => _svc.CreatePoolAsync(new CreatePoolRequest("tank", "mirror", ["/dev/sdb", "/dev/sdd"])));
+        Assert.Contains("Btrfs", ex.Message);
+        Assert.DoesNotContain(_run.Calls, c => c.Args.Length > 0 && c.Args[0] == "create");
+    }
+
+    [Fact]
     public async Task Refuse_le_disque_systeme()
     {
         var ex = await Assert.ThrowsAsync<OperationException>(() =>

@@ -49,4 +49,23 @@ public class LsblkParserTests
     [Fact]
     public void Json_sans_blockdevices_donne_une_liste_vide() =>
         Assert.Empty(LsblkParser.Parse("{}"));
+
+    [Fact]
+    public void Les_disques_d_un_systeme_de_fichiers_btrfs_a_plusieurs_disques_sont_tous_utilises()
+    {
+        const string mirror = """
+        { "blockdevices": [
+          { "name": "sda", "path": "/dev/sda", "size": 100, "type": "disk", "fstype": "btrfs", "uuid": "u1", "mountpoints": ["/storage/mirror"] },
+          { "name": "sdb", "path": "/dev/sdb", "size": 100, "type": "disk", "fstype": "btrfs", "uuid": "u1", "mountpoints": [null] },
+          { "name": "sdc", "path": "/dev/sdc", "size": 100, "type": "disk", "fstype": "btrfs", "uuid": "u2", "mountpoints": [null] },
+          { "name": "sdd", "path": "/dev/sdd", "size": 100, "type": "disk", "mountpoints": [null] }
+        ] }
+        """;
+        var disks = LsblkParser.Parse(mirror);
+        Assert.Contains("/storage/mirror", disks[1].Busy); // the second disk is not mounted itself, yet it holds half of the volume
+        Assert.Contains("/storage/mirror", disks[0].Busy);
+        Assert.Equal("/storage/mirror", disks[1].MemberOf);
+        Assert.Null(disks[2].Busy); // a Btrfs file system on one disk only is left as before
+        Assert.Null(disks[3].Busy);
+    }
 }

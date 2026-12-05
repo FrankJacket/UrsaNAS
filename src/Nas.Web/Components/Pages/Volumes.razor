@@ -1,0 +1,142 @@
+@page "/volumes"
+@inherits AutoRefreshBase
+@inject AgentClient Agent
+@inject IDialogService Dialogs
+@inject ISnackbar Snack
+@inject DiskOperations Ops
+@inject NasOperations ZfsOps
+
+@if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["Volumes"]</MudText> }
+@if (error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">@error</MudAlert>
+}
+<MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="Create" Class="mb-3">@L["Create a volume"]</MudButton>
+<MudText Typo="Typo.body2" Class="mb-3">@L["A volume is a place where the NAS keeps data: a disk, several disks together, or a ZFS dataset."]</MudText>
+<MudTable Items="volumes" Hover="true" Dense="true" Loading="@(!loaded)" Class="desk-grow">
+    <HeaderContent>
+        <MudTh>@L["Name"]</MudTh><MudTh>@L["Type"]</MudTh><MudTh>@L["Mounted on"]</MudTh><MudTh>@L["Disks"]</MudTh><MudTh>@L["Size"]</MudTh><MudTh>@L["Available"]</MudTh><MudTh>@L["Status"]</MudTh><MudTh></MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd><b>@ShortName(context)</b></MudTd>
+        <MudTd>@KindText(context)</MudTd>
+        <MudTd><code>@context.MountPoint</code></MudTd>
+        <MudTd>@(context.Devices.Count == 0 ? "—" : string.Join(", ", context.Devices.Select(d => d.StartsWith("/dev/", StringComparison.Ordinal) ? d[5..] : d)))</MudTd>
+        <MudTd Style="white-space:nowrap">@(context.TotalBytes > 0 ? Fmt.Size(context.TotalBytes, L.Lang) : "—")</MudTd>
+        <MudTd Style="white-space:nowrap">@(context.TotalBytes > 0 ? Fmt.Size(context.FreeBytes, L.Lang) : "—")</MudTd>
+        <MudTd>
+            @if (context.Health is not null)
+            {
+                <MudChip T="string" Size="Size.Small" Color="@HealthColor(context.Health)">@HealthText(context.Health)</MudChip>
+            }
+        </MudTd>
+        <MudTd Style="text-align:right; white-space:nowrap">
+            @if (context.Kind == VolumeKinds.Zfs)
+            {
+                <RowAction Icon="@Icons.Material.Filled.PhotoCamera" Title="@L["Take a snapshot"]" OnClick="() => Snapshot(context)" />
+                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" OnClick="() => Delete(context)" />
+            }
+            else if (Ours(context))
+            {
+                @if (CanRename(context)) { <RowAction Icon="@Icons.Material.Filled.Edit" Title="@L["Rename"]" OnClick="() => Rename(context)" /> }
+                <RowAction Icon="@Icons.Material.Filled.Delete" Title="@L["Delete"]" Color="Color.Error" OnClick="() => Delete(context)" />
+            }
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent><MudText Class="pa-4">@L["No volumes."]</MudText></NoRecordsContent>
+</MudTable>
+
+@code {
+    /// <summary>True in a window of the desktop: the title is then the window's.</summary>
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+
+    IReadOnlyList<VolumeInfo> volumes = [];
+    string? error;
+    bool loaded;
+
+    protected override async Task LoadAsync()
+    {
+        try
+        {
+            volumes = await Agent.GetVolumesAsync();
+            error = null;
+        }
+        catch (AgentException e) { error = L.Translate(e.Message); }
+        catch (HttpRequestException) { error = L["Agent unreachable: is the ursanas-agent service running?"]; }
+        loaded = true;
+    }
+
+    async Task Create()
+    {
+        var dialog = await Dialogs.ShowAsync<VolumeCreateDialog>(L["Create a volume"], new DialogParameters(),
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false });
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(L["Volume created."], Severity.Success);
+            await LoadAsync();
+        }
+    }
+
+    /// <summary>Made here (mounted under /storage, or /mnt for the older ones): the others (a USB key mounted by the system, ZFS) are managed elsewhere.</summary>
+    static bool Ours(VolumeInfo v) => (v.MountPoint.StartsWith("/storage/", StringComparison.Ordinal) || v.MountPoint.StartsWith("/mnt/", StringComparison.Ordinal));
+
+    /// <summary>A disk volume is renamed through its partition; a disk used whole, only a Btrfs spread over several disks.</summary>
+    static bool CanRename(VolumeInfo v) => v.Kind == VolumeKinds.Btrfs || (v.Devices.Count == 1 && Rules.IsPartitionPath(v.Devices[0]) && v.FileSystem is "ext4" or "btrfs");
+
+    async Task Rename(VolumeInfo v)
+    {
+        var p = new DialogParameters<DockerNameDialog>
+        {
+            { x => x.Label, L["Volume name"] }, { x => x.ButtonText, L["Rename"] }, { x => x.Initial, v.Name },
+            { x => x.Action, (Func<string, Task>)(n => Ops.RenameVolumeAsync(new RenameVolumeRequest(v.MountPoint, n))) },
+            { x => x.Helper, L["1 to 11 characters (letters, digits, _ and -). The folder where the volume is mounted does not change."] },
+        };
+        await Done(await Dialogs.ShowAsync<DockerNameDialog>(L["Rename"], p, Small), L["Volume renamed."]);
+    }
+
+    async Task Snapshot(VolumeInfo v)
+    {
+        var p = new DialogParameters<SnapshotDialog> { { x => x.Dataset, v.Name } };
+        await Done(await Dialogs.ShowAsync<SnapshotDialog>(L["Take a snapshot"], p, Small), L["Snapshot created."]);
+    }
+
+    async Task Delete(VolumeInfo v)
+    {
+        var zfs = v.Kind == VolumeKinds.Zfs;
+        var p = new DialogParameters<ConfirmNameDialog>
+        {
+            { x => x.Expected, ShortName(v) },
+            { x => x.Message, zfs
+                ? L["Volume {0} and its files will be deleted. ZFS refuses if the volume has snapshots: delete them first, in the ZFS window.", v.Name]
+                : L["Volume {0} and everything it holds will be erased for good. Virtual machines and containers stored on it will be lost.", v.Name] },
+            { x => x.ButtonText, "Delete" },
+            { x => x.Action, zfs ? () => ZfsOps.DestroyDatasetAsync(v.Name) : () => Ops.DeleteVolumeAsync(v.MountPoint) },
+        };
+        await Done(await Dialogs.ShowAsync<ConfirmNameDialog>(L["Delete {0}", ShortName(v)], p, Small), L["Volume deleted."]);
+        await Done(await Dialogs.ShowAsync<ConfirmNameDialog>(L["Delete {0}", v.Name], p, Small), L["Volume deleted."]);
+    }
+
+    static readonly DialogOptions Small = new() { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true, BackdropClick = false };
+
+    async Task Done(IDialogReference dialog, string success)
+    {
+        if (await dialog.Result is { Canceled: false })
+        {
+            Snack.Add(success, Severity.Success);
+            await LoadAsync();
+        }
+    }
+
+    /// <summary>The name of a ZFS volume without its pool: the pool is shown in the Type column.</summary>
+    static string ShortName(VolumeInfo v) => v.Kind == VolumeKinds.Zfs && v.Name.Contains('/') ? v.Name[(v.Name.IndexOf('/') + 1)..] : v.Name;
+
+    string KindText(VolumeInfo v) => v.Kind switch
+    {
+        VolumeKinds.Btrfs => L["Btrfs, several disks"],
+        VolumeKinds.Zfs => L["ZFS dataset in {0}", v.Group ?? ""],
+        _ => L["Single disk"],
+    };
+
+    static Color HealthColor(string h) => h switch { "ONLINE" => Color.Success, "DEGRADED" => Color.Warning, _ => Color.Error };
+    string HealthText(string h) => h switch { "ONLINE" => L["Online"], "DEGRADED" => L["Degraded"], "FAULTED" => L["Faulted"], _ => h };
+}

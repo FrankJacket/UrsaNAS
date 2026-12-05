@@ -11,15 +11,14 @@
         @if (Choosable)
         {
             <MudSelect T="string" Value="source" ValueChanged="s => SelectSource(s)" Label="@L["Source"]" Dense="true" Class="mb-2">
-                <MudSelectItem T="string" Value="@("Shares")">@L["Shares"]</MudSelectItem>
-                <MudSelectItem T="string" Value="@("Drives")">@L["Drives"]</MudSelectItem>
+                <MudSelectItem T="string" Value="@("Drives")">@L["Volumes"]</MudSelectItem>
                 <MudSelectItem T="string" Value="@("Remote")">@L["Remote"]</MudSelectItem>
             </MudSelect>
         }
         <MudPaper Elevation="0" Class="pick">
             @if (top.Children.Count == 0)
             {
-                <MudText Typo="Typo.caption" Class="pa-3">@(source == "Remote" ? L["No remote storage mounted."] : source == "Shares" ? L["No share."] : L["No mounted drive."])</MudText>
+                <MudText Typo="Typo.caption" Class="pa-3">@(source == "Remote" ? L["No remote storage mounted."] : L["No volume."])</MudText>
             }
             <MudTreeView @key="treeKey" T="Node" Items="@TopItems()" ServerData="LoadChildren" SelectedValue="selected" SelectedValueChanged="Select"
                          ExpandOnDoubleClick="true" Hover="true" Dense="true">
@@ -46,7 +45,6 @@
     /// <summary>L'emplacement (partage ou disque monté) ouvert au départ.</summary>
     [Parameter, EditorRequired] public string Share { get; set; } = "";
     /// <summary>Partages et disques montés (dossier, libellé) au choix : s'ils sont fournis, la fenêtre propose la liste « Source » ; sinon seul <c>Share</c> est proposé.</summary>
-    [Parameter] public List<string> Shares { get; set; } = [];
     [Parameter] public List<(string Value, string Label)> Disks { get; set; } = [];
     /// <summary>Stockages distants montés (point de montage, libellé).</summary>
     [Parameter] public List<(string Value, string Label)> Remotes { get; set; } = [];
@@ -82,18 +80,17 @@
     }
     Node? selected;
     string? error;
-    string source = "Shares";
+    string source = "Drives";
 
-    bool Choosable => Shares.Count > 0 || Disks.Count > 0 || Remotes.Count > 0;
+    bool Choosable => Disks.Count > 0 || Remotes.Count > 0;
 
     bool IsBlocked(Node n) => Exclude.Length > 0 && n.Place == (ExcludeLocation.Length > 0 ? ExcludeLocation : Share) && (n.Path == Exclude || n.Path.StartsWith(Exclude + "/", StringComparison.Ordinal));
 
     protected override async Task OnInitializedAsync()
-        => await SelectSource(Remotes.Any(r => r.Value == Share) ? "Remote" : NasOperations.IsDisk(Share) ? "Drives" : "Shares", Share);
+        => await SelectSource(Remotes.Any(r => r.Value == Share) ? "Remote" : "Drives", Share);
 
     IEnumerable<(string Place, string Label)> Places() => !Choosable ? [(Share, Share)] : source switch
     {
-        "Shares" => Shares.Select(s => (s, s)),
         "Drives" => Disks.Select(d => (d.Value, d.Label)),
         _ => Remotes.Select(d => (d.Value, d.Label)),
     };

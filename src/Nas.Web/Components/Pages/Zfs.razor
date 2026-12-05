@@ -1,0 +1,14 @@
+@page "/zfs"
+@* Everything specific to ZFS in one window: the pools (with scrub and TRIM) and the snapshots; the datasets are volumes. *@
+
+@if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["ZFS"]</MudText> }
+<CascadingValue Name="InWindow" Value="true" IsFixed="true">
+    <MudTabs Elevation="0" Rounded="false" KeepPanelsAlive="false" TabPanelsClass="pt-3">
+        <MudTabPanel Text="@L["ZFS pools"]"><Pools /></MudTabPanel>
+        <MudTabPanel Text="@L["Snapshots"]"><Snapshots /></MudTabPanel>
+    </MudTabs>
+</CascadingValue>
+
+@code {
+    [CascadingParameter(Name = "InWindow")] bool InWindow { get; set; }
+}

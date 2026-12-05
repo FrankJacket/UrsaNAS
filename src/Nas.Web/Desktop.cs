@@ -40,9 +40,9 @@ public sealed class DesktopState
         new("system-settings", "System settings", "System", Icons.Material.Filled.SystemUpdateAlt, "/system-settings", typeof(Components.Pages.SystemSettings), 900, 680),
         new("scheduled-tasks", "Scheduled tasks", "System", Icons.Material.Filled.Schedule, "/scheduled-tasks", typeof(Components.Pages.ScheduledTasks), 1200, 660),
 
+        new("volumes", "Volumes", "Storage", Icons.Material.Filled.Storage, "/volumes", typeof(Components.Pages.Volumes), 1200, 640),
         new("disks", "Disks", "Storage", Icons.Material.Filled.Dns, "/disks", typeof(Components.Pages.Disks), 1280, 800),
-        new("pools", "ZFS pools", "Storage", Icons.Material.Filled.Layers, "/pools", typeof(Components.Pages.Pools), 1100, 640),
-        new("datasets", "Datasets", "Storage", Icons.Material.Filled.FolderCopy, "/datasets", typeof(Components.Pages.Datasets), 1200, 700),
+        new("zfs", "ZFS", "Storage", Icons.Material.Filled.Layers, "/zfs", typeof(Components.Pages.Zfs), 1200, 700),
         new("remote-storage", "Remote storage", "Storage", Icons.Material.Filled.CloudSync, "/remote-storage", typeof(Components.Pages.RemoteStoragePage), 1100, 640),
         new("backups", "Backups", "Storage", Icons.Material.Filled.Backup, "/backups", typeof(Components.Pages.Backups), 1200, 700),
 

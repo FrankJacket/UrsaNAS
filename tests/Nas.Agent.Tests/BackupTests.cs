@@ -230,7 +230,29 @@ public class BackupServiceTests : IDisposable
         Assert.Equal(zfs + "/tank", pool.Dir);
         Assert.Equal("tank", pool.Name);
         Assert.Equal(zfs + "/tank", svc.ValidatePlace(zfs + "/tank"));
+        Assert.Equal(zfs + "/tank/photos", svc.ValidatePlace(zfs + "/tank/photos")); // a dataset is a volume: it can be browsed and backed up
         Assert.Throws<OperationException>(() => svc.ValidateTarget(zfs + "/tank")); // not for the machines' storage
+    }
+
+    [Fact]
+    public void Le_nom_d_un_btrfs_vient_de_son_etiquette_meme_sur_plusieurs_disques()
+    {
+        var sys = Path.Combine(_dir, "sys-btrfs");
+        Directory.CreateDirectory(Path.Combine(sys, "fs-1", "devices", "sda"));
+        Directory.CreateDirectory(Path.Combine(sys, "fs-1", "devices", "sdb"));
+        File.WriteAllText(Path.Combine(sys, "fs-1", "label"), "Mirror1\n");
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Backup:Roots:0"] = _roots.Replace('\\', '/'),
+            ["Backup:MountInfo"] = _mountInfo,
+            ["Backup:BtrfsSys"] = sys,
+        }).Build();
+        var users = new UserService(_run);
+        var svc = new BackupService(_run, new AclService(_run, users, new GroupService(_run, users), cfg), cfg, NullLogger<BackupService>.Instance, new StubLifetime());
+        File.WriteAllText(_mountInfo, $"36 25 8:17 / {_usb} rw - btrfs /dev/sda rw\n");
+
+        var target = svc.ListTargets().Single();
+        Assert.Equal("Mirror1", target.Name);
     }
 
     [Fact]

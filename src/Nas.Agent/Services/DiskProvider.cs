@@ -22,6 +22,8 @@ public static class LsblkParser
     {
         using var doc = JsonDocument.Parse(json);
         var result = new List<DiskInfo>();
+        // Btrfs devices (a whole disk or a partition) with the UUID of their file system: several share it in a multi-disk volume.
+        var btrfs = new List<(string Path, string Uuid)>();
         if (!doc.RootElement.TryGetProperty("blockdevices", out var devices)) return result;
 
         foreach (var d in devices.EnumerateArray())
@@ -30,12 +32,14 @@ public static class LsblkParser
             var mounts = new List<string>();
             CollectMounts(d, mounts);
             var size = Long(d, "size");
+            if (Str(d, "fstype") == "btrfs" && Str(d, "uuid") is { Length: > 0 } diskUuid) btrfs.Add((Str(d, "path") ?? "", diskUuid));
             var parts = new List<PartitionInfo>();
             if (d.TryGetProperty("children", out var kids) && kids.ValueKind == JsonValueKind.Array)
                 foreach (var c in kids.EnumerateArray().Where(c => Str(c, "type") == "part"))
                 {
                     var pm = new List<string>();
                     CollectMounts(c, pm);
+                    if (Str(c, "fstype") == "btrfs" && Str(c, "uuid") is { Length: > 0 } partUuid) btrfs.Add((Str(c, "path") ?? "", partUuid));
                     parts.Add(new PartitionInfo(Str(c, "name") ?? "", Str(c, "path") ?? "", Long(c, "size"), Str(c, "fstype"), Str(c, "label"), Str(c, "uuid"), pm, poolDevices is not null && poolDevices.Contains(Str(c, "path") ?? "") ? Msg.F("This partition belongs to a ZFS pool.") : null));
                 }
             var busy = BusyReason(Str(d, "path") ?? "", mounts, parts, poolDevices);
@@ -52,7 +56,41 @@ public static class LsblkParser
                 Busy: busy,
                 UnallocatedBytes: unallocated));
         }
-        return result;
+        return MarkBtrfsMembers(result, btrfs);
+    }
+
+    /// <summary>
+    /// A Btrfs file system on several devices (a mirror, for example) is mounted from one of them only: the others look free.
+    /// Every device of such a file system is marked as in use, with where it is mounted, so that none is erased by mistake.
+    /// </summary>
+    static List<DiskInfo> MarkBtrfsMembers(List<DiskInfo> disks, List<(string Path, string Uuid)> btrfs)
+    {
+        var shared = btrfs.GroupBy(b => b.Uuid).Where(g => g.Count() > 1).ToDictionary(g => g.Key, g => g.Select(x => x.Path).ToHashSet());
+        if (shared.Count == 0) return disks;
+        string? MountOf(string path)
+        {
+            var key = btrfs.FirstOrDefault(b => b.Path == path).Uuid;
+            if (key is null || !shared.TryGetValue(key, out var members)) return null;
+            return disks.SelectMany(d => d.MountPoints.Concat((d.Partitions ?? []).SelectMany(p => p.MountPoints)).Select(m => (d, m)))
+                .Where(x => members.Contains(x.d.Path) || (x.d.Partitions ?? []).Any(p => members.Contains(p.Path))).Select(x => x.m).FirstOrDefault(m => m.StartsWith('/') && m != "/");
+        }
+        bool Member(string path) => btrfs.FirstOrDefault(b => b.Path == path).Uuid is { } k && shared.ContainsKey(k);
+        string? Reason(string path)
+        {
+            if (!Member(path)) return null;
+            var mount = MountOf(path);
+            return mount is null ? Msg.F("This device belongs to a Btrfs file system made of several devices.")
+                : Msg.F("This device belongs to the Btrfs file system mounted on {0}, made of several devices.", mount);
+        }
+        return disks.Select(d =>
+        {
+            var parts = d.Partitions?.Select(p => Reason(p.Path) is { } r && p.Busy is null ? p with { Busy = r } : p).ToList();
+            var own = Reason(d.Path) ?? parts?.Select(p => p.Busy).FirstOrDefault(b => b is not null && b.Contains("Btrfs", StringComparison.Ordinal));
+            // The system and the swap keep their own reason.
+            var busy = d.Busy is { } b0 && (d.MountPoints.Contains("/") || d.MountPoints.Contains("[SWAP]")) ? b0 : own ?? d.Busy;
+            var memberOf = MountOf(d.Path) ?? parts?.Select(p => MountOf(p.Path)).FirstOrDefault(m => m is not null);
+            return d with { Partitions = parts, Busy = busy, MemberOf = memberOf };
+        }).ToList();
     }
 
     /// <summary>Pourquoi un disque n'est pas libre (système, monté, swap, pool ZFS actif) ; null s'il l'est.</summary>

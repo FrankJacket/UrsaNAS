@@ -45,19 +45,14 @@
                 <MudSelectItem T="string" Value="@b">@L["Bridge {0} (local network)", b]</MudSelectItem>
             }
         </MudSelect>
-        <MudSelect T="string" @bind-Value="storage" Label="@L["Storage location"]" Class="mt-2" Disabled="busy">
+        <MudSelect T="string" @bind-Value="storage" Label="@L["Volume"]" Class="mt-2" Disabled="busy"
+                   HelperText="@L["The container gets its own folder, named after it, on the volume."]">
             <MudSelectItem T="string" Value="@("")">@L["System disk (default folder)"]</MudSelectItem>
-            @foreach (var p in pools)
+            @foreach (var v in volumes)
             {
-                <MudSelectItem T="string" Value="@("pool:" + p.Name)">@L["ZFS pool {0} ({1} free)", p.Name, Fmt.Size(p.FreeBytes, L.Lang)]</MudSelectItem>
+                <MudSelectItem T="string" Value="@(v.Kind == VolumeKinds.Zfs ? "pool:" + v.Name : "dir:" + v.MountPoint)">@L["{0} ({1} free)", VolumeBuilder.ShortName(v) + (v.Kind == VolumeKinds.Zfs ? " · " + v.Group : ""), Fmt.Size(v.FreeBytes, L.Lang)]</MudSelectItem>
             }
-            <MudSelectItem T="string" Value="@("folder")">@L["A folder of a share or of a disk"]</MudSelectItem>
         </MudSelect>
-        @if (storage == "folder")
-        {
-            <NasPathField @bind-Value="storageFolder" Label="@L["Folder"]" Class="mt-2" Disabled="busy" />
-            <MudText Typo="Typo.caption" Class="d-block">@L["The container gets its own folder, named after it, inside this one. You can create a folder in the window."]</MudText>
-        }
         @if (archive is { Privileged: true })
         {
             <MudAlert Severity="Severity.Warning" Class="mt-3">@L["In a privileged container, root has almost the same rights as root on the NAS. Restore this archive only if you know where it comes from."]</MudAlert>
@@ -77,14 +72,15 @@
     /// <summary>The containers of the NAS: a restore never replaces one.</summary>
     [Parameter] public IReadOnlyList<string> Containers { get; set; } = [];
 
-    string path = "", name = "", suggested = "", bridge = "", storage = "", storageFolder = "";
+    string path = "", name = "", suggested = "", bridge = "", storage = "";
     string? error;
     bool busy, trust;
     // What the last accepted path holds. While another path is being checked, it stays on screen so that nothing moves.
     LxcArchive? archive;
     FolderPick? folder;
     string checkedPath = "";
-    IReadOnlyList<PoolInfo> pools = [];
+    IReadOnlyList<VolumeInfo> volumes = [];
+
 
     string? NameError =>
         name.Trim().Length == 0 ? null
@@ -93,13 +89,13 @@
         : null;
 
     bool Ready => !busy && archive is not null && folder is not null && path == checkedPath && name.Trim().Length > 0 && NameError is null
-        && (Nat || bridge.Length > 0) && (!archive.Privileged || trust) && (storage != "folder" || storageFolder.Length > 0);
+        && (Nat || bridge.Length > 0) && (!archive.Privileged || trust);
 
     protected override async Task OnInitializedAsync()
     {
         if (!Nat && Bridges.Count > 0) bridge = Bridges[0];
         // ZFS and mounted disks are optional: without them only the system disk is offered.
-        try { pools = await Agent.GetPoolsAsync(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
+        try { volumes = (await Agent.GetVolumesAsync()).Where(v => v.Kind == VolumeKinds.Zfs || (Rules.ValidateShareDisk(v.MountPoint) is null && LxcRules.FileSystems.Contains(v.FileSystem ?? ""))).ToList(); } catch (Exception e) when (e is AgentException or HttpRequestException) { }
     }
 
     void SetPath(string value)
@@ -146,7 +142,7 @@
         {
             var file = path[(path.LastIndexOf('/') + 1)..];
             await Ops.RestoreAsync(new RestoreLxcRequest(folder!.Location, folder.Path, file, name.Trim(), bridge.Length == 0 ? null : bridge,
-                storage == "folder" && storageFolder.Length > 0 ? storageFolder : null,
+                storage.StartsWith("dir:", StringComparison.Ordinal) ? storage[4..] + "/" + LxcRules.StorageFolder : null,
                 storage.StartsWith("pool:", StringComparison.Ordinal) ? storage[5..] : null, trust));
             Dialog.Close(DialogResult.Ok(true));
             return;

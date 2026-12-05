@@ -17,6 +17,26 @@ public class DiskOperations(AgentClient agent, Repo repo, AuthenticationStatePro
         await repo.AuditAsync(await ActorAsync(), "Disk partitioned and formatted", $"{r.Disk} ({r.Fs})");
     }
 
+    public async Task CreateVolumeAsync(CreateVolumeRequest r)
+    {
+        if (Rules.ValidateCreateVolume(r) is { } e) throw new AgentException(e);
+        await agent.CreateVolumeAsync(r);
+        await repo.AuditAsync(await ActorAsync(), "Volume created", $"{r.Name} ({r.Kind}: {string.Join(", ", r.Disks)})");
+    }
+
+    public async Task RenameVolumeAsync(RenameVolumeRequest r)
+    {
+        if (Rules.ValidateRelabel(r.Name) is { } e) throw new AgentException(e);
+        await agent.RenameVolumeAsync(r);
+        await repo.AuditAsync(await ActorAsync(), "Volume renamed", $"{r.MountPoint} → {r.Name}");
+    }
+
+    public async Task DeleteVolumeAsync(string mountPoint)
+    {
+        await agent.DeleteVolumeAsync(mountPoint);
+        await repo.AuditAsync(await ActorAsync(), "Volume deleted", mountPoint);
+    }
+
     public async Task CreatePartitionAsync(CreatePartitionRequest r)
     {
         if (!Rules.IsDiskPath(r.Disk)) throw new AgentException(Msg.F("Unknown disk."));

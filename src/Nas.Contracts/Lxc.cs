@@ -305,7 +305,8 @@ public static class LxcRules
         if (!IsImage(r.Distribution, r.Release)) return Msg.F("Choose an image.");
         if (!string.IsNullOrEmpty(r.StorageDir) && !string.IsNullOrEmpty(r.Pool)) return Msg.F("Unknown setting.");
         // StorageDir is checked by the agent, which knows the configured roots and whether a disk is really mounted there.
-        if (!string.IsNullOrEmpty(r.Pool) && Rules.ValidatePoolName(r.Pool) is { } e) return e;
+        // The pool, or a dataset of a pool (a ZFS volume): the container gets its own dataset inside it.
+        if (!string.IsNullOrEmpty(r.Pool) && (r.Pool.Contains('/') ? Rules.ValidateDatasetName(r.Pool) : Rules.ValidatePoolName(r.Pool)) is { } e) return e;
         return Rules.ValidateBridge(r.Bridge);
     }
 }

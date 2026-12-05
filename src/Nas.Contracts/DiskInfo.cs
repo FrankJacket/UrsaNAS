@@ -17,4 +17,5 @@ public sealed record DiskInfo(
     IReadOnlyList<string> MountPoints,
     IReadOnlyList<PartitionInfo>? Partitions = null,
     string? Busy = null,
-    long UnallocatedBytes = 0);
+    long UnallocatedBytes = 0,
+    string? MemberOf = null);
