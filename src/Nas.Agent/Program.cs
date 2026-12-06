@@ -89,6 +89,7 @@ public partial class Program
         builder.Services.AddSingleton<NetworkChangeService>();
         builder.Services.AddSingleton<OvsService>();
         builder.Services.AddSingleton<PowerService>();
+        builder.Services.AddSingleton<SystemSettingsService>();
         builder.Services.AddSingleton<UpdateService>();
         builder.Services.AddSingleton<DiskService>();
         if (builder.Configuration["URSANAS_FAKE"] == "1")
@@ -210,6 +211,12 @@ public partial class Program
         app.MapPost("/network/edit", (NetEditRequest r, NetworkChangeService c, CancellationToken ct) => Guard(async () => { await c.EditAsync(r, ct); return Results.NoContent(); }));
         app.MapPost("/system/shutdown", (PowerService p) => { p.Schedule(false); return Results.NoContent(); });
         app.MapPost("/system/reboot", (PowerService p) => { p.Schedule(true); return Results.NoContent(); });
+        app.MapGet("/system/time", (SystemSettingsService s, CancellationToken ct) => Read(async () => Results.Ok(await s.GetTimeAsync(ct))));
+        app.MapPut("/system/time", (SetTimeRequest r, SystemSettingsService s, CancellationToken ct) =>
+            Guard(async () => { await s.SetTimeAsync(r, ct); return Results.NoContent(); }));
+        app.MapGet("/system/ssh", (SystemSettingsService s, CancellationToken ct) => Read(async () => Results.Ok(await s.GetSshAsync(ct))));
+        app.MapPut("/system/ssh", (SetSshRequest r, SystemSettingsService s, CancellationToken ct) =>
+            Guard(async () => { await s.SetSshAsync(r.Enabled, ct); return Results.NoContent(); }));
         app.MapGet("/system/update", (UpdateService u) => Results.Ok(u.Status()));
         app.MapPut("/system/update/settings", (SetUpdateSettingsRequest r, UpdateService u) => Guard(() => { u.SetSettings(r); return Task.FromResult(Results.NoContent()); }));
         app.MapPost("/system/update/check-app", (UpdateService u, CancellationToken ct) => Read(async () => Results.Ok(await u.CheckAppAsync(ct))));

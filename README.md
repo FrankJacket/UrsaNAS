@@ -173,7 +173,7 @@ The script publishes the agent and the interface for `linux-x64` (self-contained
 ```powershell
 git clone --recurse-submodules https://github.com/FrankJacket/UrsaNAS.git
 cd UrsaNAS
-./deploy/deploy.ps1                       # default target: ursanas@Ursa.mshome.net
+./deploy/deploy.ps1                       # default target: ursanas@ursa
 ./deploy/deploy.ps1 -Target user@my-nas   # another target
 ```
 

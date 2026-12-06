@@ -87,6 +87,10 @@ public sealed class FakeCommandRunner : ICommandRunner
                 throw new System.ComponentModel.Win32Exception(2);
             case "docker":
                 return FakeDocker(a);
+            case "timedatectl":
+                return FakeTimedatectl(a);
+            case "date" when a is ["+%Y-%m-%d %H:%M:%S"]:
+                return Ok((DateTime.Now + _clockShift).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "\n");
             case "systemctl" when a[^1].StartsWith("lxc@", StringComparison.Ordinal):
                 return Lxc.Systemctl(a);
             case "systemctl":
@@ -149,8 +153,47 @@ public sealed class FakeCommandRunner : ICommandRunner
 
     static string Json(object o) => System.Text.Json.JsonSerializer.Serialize(o);
 
+    // Simulated clock and SSH server (SystemSettingsService).
+    string _timeZone = "America/Toronto";
+    bool _ntp = true, _ssh = true;
+    TimeSpan _clockShift;
+
+    static readonly string[] FakeZones = ["America/Montreal", "America/New_York", "America/Toronto", "Asia/Tokyo", "Europe/London", "Europe/Paris", "UTC"];
+
+    CommandResult FakeTimedatectl(IReadOnlyList<string> a)
+    {
+        switch (a[0])
+        {
+            case "show":
+                return Ok($"Timezone={_timeZone}\nCanNTP=yes\nNTP={(_ntp ? "yes" : "no")}\nNTPSynchronized={(_ntp ? "yes" : "no")}\n");
+            case "list-timezones":
+                return Ok(string.Concat(FakeZones.Select(z => z + "\n")));
+            case "set-timezone":
+                _timeZone = a[1];
+                return Ok();
+            case "set-ntp":
+                _ntp = a[1] == "true";
+                return Ok();
+            case "set-time":
+                if (_ntp) return Fail("Failed to set time: Automatic time synchronization is enabled");
+                _clockShift = DateTime.Parse(a[1], CultureInfo.InvariantCulture) - DateTime.Now;
+                return Ok();
+            default:
+                return Ok();
+        }
+    }
+
     CommandResult FakeSystemctl(IReadOnlyList<string> a)
     {
+        if (a[^1] is "ssh.service" or "ssh.socket")
+            switch (a[0])
+            {
+                case "cat": return a[^1] == "ssh.service" ? Ok() : Fail();
+                case "is-enabled": return Ok(_ssh ? "enabled\n" : "disabled\n");
+                case "is-active": return Ok(_ssh ? "active\n" : "inactive\n");
+                case "enable" or "disable": _ssh = a[0] == "enable"; return Ok();
+            }
+        if (a[0] == "cat" && a[^1] is "sshd.service" or "sshd.socket") return Fail();
         if (!a.Contains("docker.service")) return Ok();
         _dockerDown = a[0] == "stop";
         return Ok();

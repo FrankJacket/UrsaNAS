@@ -260,6 +260,27 @@ public class AgentClient(HttpClient http)
     public async Task PowerAsync(bool reboot, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsync(reboot ? "system/reboot" : "system/shutdown", null, ct), ct);
 
+    // ---- Clock and SSH
+    public async Task<TimeStatus> GetTimeAsync(CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync("system/time", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<TimeStatus>(ct) ?? throw new AgentException(Msg.F("The agent answered {0}.", 204));
+    }
+
+    public async Task SetTimeAsync(SetTimeRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PutAsJsonAsync("system/time", req, ct), ct);
+
+    public async Task<SshStatus> GetSshAsync(CancellationToken ct = default)
+    {
+        using var r = await http.GetAsync("system/ssh", ct);
+        await EnsureOkAsync(r, ct);
+        return await r.Content.ReadFromJsonAsync<SshStatus>(ct) ?? throw new AgentException(Msg.F("The agent answered {0}.", 204));
+    }
+
+    public async Task SetSshAsync(bool enabled, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PutAsJsonAsync("system/ssh", new SetSshRequest(enabled), ct), ct);
+
     // ---- Mises à jour
     public async Task<UpdateStatus> GetUpdateStatusAsync(CancellationToken ct = default)
     {

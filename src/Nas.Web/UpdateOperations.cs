@@ -21,6 +21,32 @@ public class UpdateOperations(AgentClient agent, Repo repo, AuthenticationStateP
         await repo.AuditAsync(actor, "Update settings changed", $"channel {channel}");
     }
 
+    public async Task SaveTimeAsync(SetTimeRequest req)
+    {
+        var actor = await ActorAsync();
+        var detail = $"zone {req.TimeZone}, NTP {(req.NtpEnabled ? "on" : "off")}" + (req.NtpServer.Length > 0 ? $" ({req.NtpServer})" : "")
+            + (!req.NtpEnabled && req.LocalTime is { } t ? $", clock set to {t:yyyy-MM-dd HH:mm:ss}" : "");
+        try { await agent.SetTimeAsync(req); }
+        catch (AgentException ex)
+        {
+            await repo.AuditAsync(actor, "Date and time settings rejected", $"{detail} — {ex.Message}");
+            throw;
+        }
+        await repo.AuditAsync(actor, "Date and time settings changed", detail);
+    }
+
+    public async Task SetSshAsync(bool enabled)
+    {
+        var actor = await ActorAsync();
+        try { await agent.SetSshAsync(enabled); }
+        catch (AgentException ex)
+        {
+            await repo.AuditAsync(actor, "SSH change rejected", ex.Message);
+            throw;
+        }
+        await repo.AuditAsync(actor, enabled ? "SSH enabled" : "SSH disabled", "");
+    }
+
     public async Task InstallAppAsync(string version)
     {
         var actor = await ActorAsync();

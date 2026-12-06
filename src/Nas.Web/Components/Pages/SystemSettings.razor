@@ -8,10 +8,19 @@
 
 @if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["System settings"]</MudText> }
 
-<MudTabs Class="desk-grow desk-tabs" Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-4">
-    <MudTabPanel Text="@L["Updates"]">
+<div class="ss-layout desk-grow">
+    <nav class="ss-nav" aria-label="@L["System settings"]">
+        @foreach (var s in Sections)
+        {
+            <MudButton Variant="@(section == s.Id ? Variant.Filled : Variant.Text)" Color="@(section == s.Id ? Color.Primary : Color.Default)" FullWidth="true"
+                       StartIcon="@s.Icon" Class="ss-nav-item" OnClick="@(() => section = s.Id)">@s.Label</MudButton>
+        }
+    </nav>
+    <div class="ss-content">
+    @if (section == "updates")
+    {
 
-        @if (error is not null)
+        if (error is not null)
         {
             <MudAlert Severity="Severity.Error" Class="mb-4">@error</MudAlert>
         }
@@ -157,10 +166,11 @@
             </MudButton>
         </MudPaper>
 
-    </MudTabPanel>
-    <MudTabPanel Text="@L["Scheduling"]">
+    }
+    else if (section == "scheduling")
+    {
 
-        @if (scheduleError is not null)
+        if (scheduleError is not null)
         {
             <MudAlert Severity="Severity.Error" Class="mb-4">@scheduleError</MudAlert>
         }
@@ -226,10 +236,88 @@
             <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="SaveSchedule" Disabled="scheduleBusy">@L["Save"]</MudButton>
         </MudPaper>
 
-    </MudTabPanel>
-    <MudTabPanel Text="@L["Configuration backup"]">
+    }
+    else if (section == "datetime")
+    {
+        if (timeError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4">@timeError</MudAlert>
+        }
 
-        @if (backupError is not null)
+        <MudText Typo="Typo.h5" Class="mb-2">@L["Date and time"]</MudText>
+        if (time is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else
+        {
+            <MudPaper Class="pa-4" Style="max-width:620px">
+                <MudText Typo="Typo.body2" Class="mb-3">@L["Server date and time"] : <b>@time.LocalTime.ToString("g", Culture)</b></MudText>
+
+                <MudAutocomplete T="string" @bind-Value="tzChoice" Label="@L["Time zone"]" SearchFunc="SearchZones" Strict="true" CoerceText="false"
+                                 MaxItems="60" Disabled="timeBusy" Style="max-width:360px" />
+
+                <MudDivider Class="my-4" />
+                <MudSwitch T="bool" @bind-Value="ntpOn" Label="@L["Synchronize the clock with a time server (NTP)"]" Color="Color.Primary" Disabled="@(timeBusy || !time.NtpAvailable)" />
+                @if (!time.NtpAvailable)
+                {
+                    <MudAlert Severity="Severity.Info" Class="mt-2">@L["Time synchronization is not available on this server."]</MudAlert>
+                }
+                else if (ntpOn)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="@(time is { NtpEnabled: true, NtpSynchronized: true } ? Color.Success : Color.Default)" Class="ml-0 mt-1">
+                        @(time is { NtpEnabled: true, NtpSynchronized: true } ? L["Clock synchronized"] : L["Not synchronized yet"])
+                    </MudChip>
+                    <MudTextField T="string" @bind-Value="ntpServer" Label="@L["Time servers"]" HelperText="@L["Separate several servers with spaces. Leave empty to use the system's default servers."]"
+                                  Disabled="timeBusy" Class="mt-2" Style="max-width:480px" />
+                }
+                @if (!ntpOn)
+                {
+                    <MudText Typo="Typo.body2" Class="mt-3 mb-1">@L["Set the clock by hand"]</MudText>
+                    @* The width is limited by the container: a style on a picker would also truncate its popup. *@
+                    <MudStack Row="true">
+                        <div style="width:100%; max-width:240px">
+                            <MudDatePicker Date="manualDate" DateChanged="v => { manualDate = v; clockEdited = true; }" Label="@L["Date"]" Disabled="timeBusy" />
+                        </div>
+                        <div style="width:100%; max-width:200px">
+                            <MudTimePicker Time="manualTime" TimeChanged="v => { manualTime = v; clockEdited = true; }" Label="@L["Time"]" Disabled="timeBusy"
+                                           TimeFormat="@Culture.DateTimeFormat.ShortTimePattern" AmPm="@Culture.DateTimeFormat.ShortTimePattern.Contains("tt")" />
+                        </div>
+                    </MudStack>
+                }
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="SaveTime" Disabled="timeBusy">@L["Save"]</MudButton>
+            </MudPaper>
+        }
+    }
+    else if (section == "ssh")
+    {
+        if (sshError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4">@sshError</MudAlert>
+        }
+
+        <MudText Typo="Typo.h5" Class="mb-2">@L["Remote access"]</MudText>
+        if (ssh is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else if (!ssh.Installed)
+        {
+            <MudAlert Severity="Severity.Info" Style="max-width:620px">@L["SSH is not installed on this server."]</MudAlert>
+        }
+        else
+        {
+            <MudPaper Class="pa-4" Style="max-width:620px">
+                <MudText Typo="Typo.body2" Class="mb-2">@L["SSH gives a command-line access to this machine from another computer."]</MudText>
+                <MudSwitch T="bool" Value="ssh.Enabled" ValueChanged="SetSsh" Label="@L["Enable the SSH server"]" Color="Color.Primary" Disabled="sshBusy" />
+                <MudChip T="string" Size="Size.Small" Color="@(ssh.Active ? Color.Success : Color.Default)">@(ssh.Active ? L["Running"] : L["Stopped"])</MudChip>
+            </MudPaper>
+        }
+    }
+    else if (section == "backup")
+    {
+
+        if (backupError is not null)
         {
             <MudAlert Severity="Severity.Error" Class="mb-4">@backupError</MudAlert>
         }
@@ -251,10 +339,15 @@
             </MudStack>
         </MudPaper>
 
-    </MudTabPanel>
-</MudTabs>
+    }
+    </div>
+</div>
 
 <style>
+    .ss-layout { display: flex; gap: 16px; min-height: 420px; }
+    .ss-nav { flex: 0 0 220px; display: flex; flex-direction: column; gap: 4px; padding-right: 16px; border-right: 1px solid var(--mud-palette-lines-default); }
+    .ss-nav .ss-nav-item { justify-content: flex-start; text-transform: none; }
+    .ss-content { flex: 1 1 auto; min-width: 0; overflow: auto; padding-bottom: 8px; }
     .pkg-log { margin: 8px 0 0; padding: 8px 10px; max-height: 170px; overflow: auto; border-radius: 6px; font: 12px/1.45 ui-monospace, Consolas, monospace;
         white-space: pre-wrap; word-break: break-all; background: rgba(0,0,0,.18); color: inherit; }
 </style>
@@ -280,6 +373,30 @@
     bool autoApp, autoPkg, autoPkgManual, autoReboot, scheduleBusy;
     string? scheduleError;
     static readonly DayOfWeek[] Days = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    // Section shown in the content area (the sidebar sets it).
+    string section = "updates";
+    List<(string Id, string Label, string Icon)> Sections =>
+    [
+        ("updates", L["Updates"], Icons.Material.Filled.SystemUpdateAlt),
+        ("scheduling", L["Scheduling"], Icons.Material.Filled.Schedule),
+        ("datetime", L["Date and time"], Icons.Material.Filled.AccessTime),
+        ("ssh", L["Remote access"], Icons.Material.Filled.Terminal),
+        ("backup", L["Configuration backup"], Icons.Material.Filled.Backup),
+    ];
+
+    // Date and time: separate fields (the contract is read-only) so that @bind can change them.
+    TimeStatus? time;
+    string tzChoice = "", ntpServer = "";
+    bool ntpOn, timeBusy, clockEdited;
+    DateTime? manualDate;
+    TimeSpan? manualTime;
+    string? timeError;
+
+    // SSH
+    SshStatus? ssh;
+    bool sshBusy;
+    string? sshError;
 
     // Sauvegarde de configuration : le mot de passe ne part au serveur que dans le corps de la requête de téléchargement, jamais dans l'URL.
     bool protectZip, backupBusy;
@@ -349,6 +466,65 @@
                 (sch.CheckFrequency, sch.CheckDay, sch.CheckTime, sch.AutoInstallApp, sch.AutoInstallPackages, sch.AutoInstallManualPackages, sch.AutoReboot, sch.AutoInstallDay, sch.AutoInstallTime);
         }
         catch (Microsoft.Data.Sqlite.SqliteException e) { scheduleError = e.Message; }
+
+        await LoadTimeAsync();
+        await LoadSshAsync();
+    }
+
+    async Task LoadTimeAsync()
+    {
+        try
+        {
+            time = await Agent.GetTimeAsync();
+            (tzChoice, ntpOn, ntpServer) = (time.TimeZone, time.NtpEnabled, time.NtpServer);
+            (manualDate, manualTime, clockEdited) = (time.LocalTime.Date, time.LocalTime.TimeOfDay, false);
+        }
+        catch (AgentException e) { timeError = L.Translate(e.Message); }
+        catch (HttpRequestException) { timeError = L["Agent unreachable."]; }
+    }
+
+    Task<IEnumerable<string>> SearchZones(string text, CancellationToken ct) =>
+        Task.FromResult<IEnumerable<string>>((time?.TimeZones ?? []).Where(z => string.IsNullOrWhiteSpace(text) || z.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList());
+
+    async Task SaveTime()
+    {
+        if (time is null) return;
+        timeBusy = true; timeError = null;
+        try
+        {
+            // The clock is only sent when the administrator touched it: otherwise saving the zone would reset the time to what was shown at load.
+            DateTime? manual = !ntpOn && clockEdited && manualDate is { } d ? d.Date + (manualTime ?? TimeSpan.Zero) : null;
+            await Ops.SaveTimeAsync(new SetTimeRequest(tzChoice, ntpOn, ntpOn ? ntpServer.Trim() : time.NtpServer, manual));
+            await LoadTimeAsync();
+            Snack.Add(L["Saved."], Severity.Success);
+        }
+        catch (AgentException e) { timeError = L.Translate(e.Message); }
+        catch (HttpRequestException) { timeError = L["Agent unreachable."]; }
+        timeBusy = false;
+    }
+
+    async Task LoadSshAsync()
+    {
+        try { ssh = await Agent.GetSshAsync(); }
+        catch (AgentException e) { sshError = L.Translate(e.Message); }
+        catch (HttpRequestException) { sshError = L["Agent unreachable."]; }
+    }
+
+    async Task SetSsh(bool enabled)
+    {
+        if (!enabled)
+        {
+            var ok = await Dialogs.ShowMessageBoxAsync(L["Disable SSH?"],
+                L["Remote command-line access to this machine will stop working. The web interface is not affected."],
+                yesText: L["Disable"], cancelText: L["Cancel"]);
+            if (ok != true) { await LoadSshAsync(); return; }
+        }
+        sshBusy = true; sshError = null;
+        try { await Ops.SetSshAsync(enabled); }
+        catch (AgentException e) { sshError = L.Translate(e.Message); }
+        catch (HttpRequestException) { sshError = L["Agent unreachable."]; }
+        await LoadSshAsync();
+        sshBusy = false;
     }
 
     async Task SaveSchedule()

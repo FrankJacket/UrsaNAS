@@ -1,6 +1,6 @@
 # Publie l'agent et l'interface pour linux-x64 (autonomes, sans .NET sur la cible), puis les installe par SSH.
-# Le nom Ursa.mshome.net est fourni par le Default Switch d'Hyper-V et suit l'IP de la VM à chaque redémarrage.
-param([string]$Target = 'ursanas@Ursa.mshome.net')
+# Default target: the "ursa" test VM, resolved by the local network. Pass -Target for another machine.
+param([string]$Target = 'ursanas@ursa')
 $ErrorActionPreference = 'Stop'
 ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o LogLevel=ERROR $Target 'true'
 if ($LASTEXITCODE) { throw "SSH vers $Target impossible" }
