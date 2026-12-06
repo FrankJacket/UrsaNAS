@@ -5,6 +5,7 @@
 @inject NasOperations Ops
 @inject IDialogService Dialogs
 @inject ISnackbar Snack
+@inject ShareEditor Editor
 
 @if (!InWindow)
 {
@@ -59,51 +60,21 @@
         loaded = true;
     }
 
-    static string VolumeLabel(VolumeInfo v) => v.Kind == VolumeKinds.Zfs ? $"{VolumeBuilder.ShortName(v)} ({v.Group})" : v.Name;
-
-    VolumeInfo? VolumeOf(ShareDef s) => volumes?.FirstOrDefault(v => s.Dataset is not null ? v.Name == s.Dataset : s.Disk is not null && v.MountPoint == s.Disk);
+    static string VolumeLabel(VolumeInfo v) => ShareEditor.VolumeLabel(v);
 
     /// <summary>The volume a share is on, by its name (an older share on the folder of the NAS has none).</summary>
-    string VolumeName(ShareDef s) => VolumeOf(s) is { } v ? VolumeLabel(v) : s.Dataset ?? s.Disk ?? L["Folder of the NAS"];
+    string VolumeName(ShareDef s) => volumes is not null && ShareEditor.VolumeOf(volumes, s) is { } v ? VolumeLabel(v) : s.Dataset ?? s.Disk ?? L["Folder of the NAS"];
 
-    static readonly DialogOptions Options = new() { MaxWidth = MaxWidth.Large,FullWidth = true, CloseButton = true, BackdropClick = false };
+    VolumeInfo? VolumeOf(ShareDef s) => volumes is null ? null : ShareEditor.VolumeOf(volumes, s);
 
-    async Task<IReadOnlyList<string>?> UserNames()
+    async Task Add() => await ShowDialog(null);
+    /// <summary>One dialog, with tabs: <paramref name="tab"/> 0 = settings, 1 = permissions.</summary>
+    async Task Edit(ShareDef s, int tab = 0) => await ShowDialog(s, tab);
+
+    async Task ShowDialog(ShareDef? existing, int startTab = 0)
     {
-        try { return (await Agent.GetUsersAsync()).Select(u => u.Name).ToList(); }
-        catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); return null; }
-    }
-
-    async Task Add() => await ShowDialog(null, L["New share"]);
-    /// <summary>Un seul dialogue, en onglets : <paramref name="tab"/> 0 = réglages, 1 = permissions.</summary>
-    async Task Edit(ShareDef s, int tab = 0) => await ShowDialog(s, L["Edit {0}", s.Name], tab);
-
-    async Task ShowDialog(ShareDef? existing, string title, int startTab = 0)
-    {
-        if (await UserNames() is not { } users) return;
-        // A share is made on a volume (its root): the volumes no other share uses, and the one this share is on.
-        var takenDatasets = shares.Where(s => s.Dataset is not null && s.Name != existing?.Name).Select(s => s.Dataset!).ToHashSet();
-        var takenDisks = shares.Where(s => s.Disk is not null && s.Name != existing?.Name).Select(s => s.Disk!).ToHashSet();
-        var choices = new List<ShareVolume>();
-        foreach (var v in volumes ?? [])
-        {
-            if (v.Kind == VolumeKinds.Zfs)
-            {
-                if (!takenDatasets.Contains(v.Name)) choices.Add(new(v.Name, VolumeLabel(v), v.FileSystem));
-            }
-            else if (Rules.ValidateShareDisk(v.MountPoint) is null && !takenDisks.Contains(v.MountPoint))
-                choices.Add(new(ShareVolume.DiskPrefix + v.MountPoint, VolumeLabel(v), v.FileSystem));
-        }
-        // The disk this share uses now stays in the list, even if it is no longer mounted there.
-        if (existing?.Disk is { } own && !choices.Any(c => c.Value == ShareVolume.DiskPrefix + own))
-            choices.Add(new(ShareVolume.DiskPrefix + own, L["{0} — not found", own], null));
-        var parameters = new DialogParameters<ShareDialog>
-        {
-            { x => x.Existing, existing }, { x => x.Users, users }, { x => x.Choices, choices }, { x => x.StartTab, startTab },
-        };
-        var dialog = await Dialogs.ShowAsync<ShareDialog>(title, parameters, Options);
-        if (await dialog.Result is { Canceled: false }) Snack.Add(L["Share saved."], Severity.Success);
-        await LoadAsync(); // le dialogue peut avoir enregistré puis été fermé par la croix
+        await Editor.ShowAsync(existing, startTab);
+        await LoadAsync(); // the dialog may have saved and then been closed by the cross
     }
 
     async Task Delete(ShareDef s)

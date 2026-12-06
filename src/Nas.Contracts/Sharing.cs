@@ -20,8 +20,9 @@ public sealed record SetPasswordRequest(string Password);
 /// <summary>
 /// Un partage SMB. Le chemin n'est jamais fourni par l'appelant : sans <c>Dataset</c>, le dossier est
 /// <c>/srv/nas/&lt;Name&gt;</c> ; avec <c>Dataset</c> (ex. <c>tank/photos</c>), c'est le point de montage de ce jeu de données ZFS.
+/// <c>Folder</c>: a folder of the volume (relative path, e.g. <c>Videos/2026</c>); empty, the share is the whole volume.
 /// </summary>
-public sealed record ShareDef(string Name, string Comment, bool ReadOnly, IReadOnlyList<string> ValidUsers, string? Dataset = null, bool Acl = false, NfsExport? Nfs = null, FtpAccess? Ftp = null, string? Disk = null);
+public sealed record ShareDef(string Name, string Comment, bool ReadOnly, IReadOnlyList<string> ValidUsers, string? Dataset = null, bool Acl = false, NfsExport? Nfs = null, FtpAccess? Ftp = null, string? Disk = null, string? Folder = null);
 
 /// <summary>Export NFS d'un partage : clients autorisés (IP, réseau CIDR ou nom d'hôte). Les permissions avancées (ACL) ne s'appliquent pas par NFS.</summary>
 public sealed record NfsExport(IReadOnlyList<string> Clients, bool ReadOnly = false);
@@ -171,6 +172,16 @@ public static partial class Rules
             && !dir.Split('/').Any(p => p is ".." or ".") && !dir.Any(char.IsControl) && !dir.EndsWith('/') && !dir.Contains("//")
             ? null : Msg.F("Invalid disk folder: it must be a disk mounted under /storage, /mnt or /media.");
 
+    /// <summary>A folder of a volume, written relative to its root (Videos/2026): no `..`, no empty level.</summary>
+    public static string? ValidateShareFolder(string? folder) =>
+        folder is { Length: > 0 and < 256 } && folder[0] != '/' && !folder.EndsWith('/') && !folder.Contains("//") && !folder.Any(char.IsControl)
+            && !folder.Split('/').Any(p => p is "." or ".." || p.Length == 0 || p.StartsWith(' ') || p.EndsWith(' '))
+            ? null : Msg.F("Invalid folder: write the path inside the volume, for example Videos/2026.");
+
+    /// <summary>Two folders of the same volume overlap when they are the same, or one contains the other (null = the whole volume).</summary>
+    static bool Overlaps(string? a, string? b) =>
+        a is null || b is null || a == b || a.StartsWith(b + "/", StringComparison.Ordinal) || b.StartsWith(a + "/", StringComparison.Ordinal);
+
     /// <summary>
     /// Les permissions avancées sont des attributs étendus (xattr) : ext4, XFS, Btrfs et ZFS les portent, pas exFAT, NTFS ni FAT.
     /// Un système de fichiers inconnu (null) est accepté.
@@ -180,6 +191,11 @@ public static partial class Rules
     /// <summary>Système de fichiers de la partition montée à ce dossier (null si inconnu).</summary>
     public static string? FsTypeOfMount(IEnumerable<DiskInfo> disks, string mountPoint) =>
         disks.SelectMany(d => d.Partitions ?? []).FirstOrDefault(p => p.MountPoints.Contains(mountPoint))?.FsType;
+
+    /// <summary>The other share on the same volume whose folder overlaps this one: two shares cannot expose the same files.</summary>
+    static string? Clash(IReadOnlyList<ShareDef> shares, ShareDef s) =>
+        shares.FirstOrDefault(o => o != s && !string.Equals(o.Name, s.Name, StringComparison.OrdinalIgnoreCase) && o.Dataset == s.Dataset && o.Disk == s.Disk && Overlaps(o.Folder, s.Folder)) is { } other
+            ? Msg.F("The share “{0}” overlaps the share “{1}”: they expose the same folder of the volume.", s.Name, other.Name) : null;
 
     /// <summary>Valide un jeu de partages complet : noms, doublons, utilisateurs connus.</summary>
     public static string? ValidateShares(IReadOnlyList<ShareDef> shares, IReadOnlySet<string> knownUsers)
@@ -197,13 +213,18 @@ public static partial class Rules
                 if (ValidateDatasetName(s.Dataset) is { } e3) return e3;
                 if (LxcRules.IsStorageDataset(s.Dataset))
                     return Msg.F("The dataset “{0}” belongs to the LXC containers: it cannot be shared.", s.Dataset);
-                if (!datasets.Add(s.Dataset)) return Msg.F("The dataset “{0}” is already used by another share.", s.Dataset);
+                if (!datasets.Add(s.Dataset) && Clash(shares, s) is { } c1) return c1;
             }
             if (s.Disk is not null)
             {
                 if (s.Dataset is not null) return Msg.F("A share cannot use both a dataset and a disk.");
                 if (ValidateShareDisk(s.Disk) is { } e6) return e6;
-                if (!disks.Add(s.Disk)) return Msg.F("The disk “{0}” is already used by another share.", s.Disk);
+                if (!disks.Add(s.Disk) && Clash(shares, s) is { } c2) return c2;
+            }
+            if (s.Folder is not null)
+            {
+                if (s.Dataset is null && s.Disk is null) return Msg.F("A share on a folder needs a volume.");
+                if (ValidateShareFolder(s.Folder) is { } e7) return e7;
             }
             if (ValidateNfs(s.Nfs, s.Name) is { } e4) return e4;
             if (ValidateFtp(s.Ftp, s.Name, knownUsers) is { } e5) return e5;

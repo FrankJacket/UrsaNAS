@@ -18,7 +18,7 @@ public static class ShareConf
         {
             sb.Append('\n').Append('[').Append(s.Name).Append("]\n");
             if (!string.IsNullOrWhiteSpace(s.Comment)) sb.Append("   comment = ").Append(s.Comment.Trim().Replace("%", "%%")).Append('\n');
-            sb.Append("   path = ").Append(s.Disk ?? (s.Dataset is not null && datasetPaths is not null && datasetPaths.TryGetValue(s.Dataset, out var p) ? p : PathFor(shareRoot, s.Name))).Append('\n'); // un disque monté (s.Disk) prime
+            sb.Append("   path = ").Append(PathOf(s, shareRoot, datasetPaths)).Append('\n');
             sb.Append("   read only = ").Append(s.ReadOnly && !s.Acl ? "yes" : "no").Append('\n'); // en mode permissions, les règles décident
             sb.Append("   guest ok = no\n");
             sb.Append("   browseable = yes\n");
@@ -44,6 +44,14 @@ public static class ShareConf
     }
 
     public static string PathFor(string shareRoot, string name) => shareRoot.TrimEnd('/') + "/" + name;
+
+    /// <summary>The folder a share exposes: the root of its volume (a disk, a dataset), or a folder inside it; else a folder of the share folder.</summary>
+    public static string PathOf(ShareDef s, string shareRoot, IReadOnlyDictionary<string, string>? datasetPaths = null)
+    {
+        var root = s.Disk ?? (s.Dataset is not null && datasetPaths is not null && datasetPaths.TryGetValue(s.Dataset, out var p) ? p : null);
+        if (root is null) return PathFor(shareRoot, s.Name);
+        return s.Folder is null ? root : root.TrimEnd('/') + "/" + s.Folder;
+    }
 
     /// <summary>
     /// Place la ligne <c>include</c> à la FIN de smb.conf. Samba traite un include à l'endroit où il apparaît :
@@ -103,8 +111,14 @@ public sealed class ShareService(ICommandRunner run, UserService users, IConfigu
         foreach (var s in shares)
         {
             string dir;
-            if (s.Disk is not null) continue; // le disque garde ses droits (réglés au montage) ; on ne change rien à sa racine
-            if (s.Dataset is not null) dir = datasetPaths[s.Dataset]; // déjà monté par ZFS
+            if (s.Disk is not null && s.Folder is null) continue; // le disque garde ses droits (réglés au montage) ; on ne change rien à sa racine
+            if (s.Folder is not null)
+            {
+                // The share is a folder of its volume, made here when it does not exist yet; the volume itself is not touched.
+                dir = ShareConf.PathOf(s, ShareRoot, datasetPaths);
+                Directory.CreateDirectory(dir);
+            }
+            else if (s.Dataset is not null) dir = datasetPaths[s.Dataset]; // déjà monté par ZFS
             else
             {
                 dir = ShareConf.PathFor(ShareRoot, s.Name);
@@ -128,7 +142,7 @@ public sealed class ShareService(ICommandRunner run, UserService users, IConfigu
 
         if (protocols is not null)
         {
-            var paths = shares.ToDictionary(s => s.Name, s => s.Disk ?? (s.Dataset is not null ? datasetPaths[s.Dataset] : ShareConf.PathFor(ShareRoot, s.Name)), StringComparer.OrdinalIgnoreCase);
+            var paths = shares.ToDictionary(s => s.Name, s => ShareConf.PathOf(s, ShareRoot, datasetPaths), StringComparer.OrdinalIgnoreCase);
             await protocols.ApplyAsync(shares, paths, ftp, ct);
         }
     }

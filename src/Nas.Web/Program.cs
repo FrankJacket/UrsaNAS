@@ -24,6 +24,7 @@ b.Services.AddSingleton<Db>();
 b.Services.AddSingleton<Repo>();
 b.Services.AddSingleton<WallpaperStore>();
 b.Services.AddScoped<NasOperations>();
+b.Services.AddScoped<ShareEditor>();
 b.Services.AddScoped<Loc>();
 
 // Authentification : cookie, tout est protégé par défaut (seules /login et /setup sont publiques).

@@ -161,9 +161,11 @@ public class AgentClient(HttpClient http)
     /// The places to browse and to back up, from the volumes: each drive and the root of each ZFS pool (the other datasets are inside
     /// their pool). Remote storage is not part of it.
     /// </summary>
-    public async Task<IReadOnlyList<BackupTarget>> GetDriveRootsAsync(CancellationToken ct = default) =>
-        (await GetVolumesAsync(ct))
-            .Select(v => new BackupTarget(v.MountPoint, v.Devices.FirstOrDefault(), v.FileSystem, v.TotalBytes, v.FreeBytes, null, false, v.Name))
+    public async Task<IReadOnlyList<BackupTarget>> GetDriveRootsAsync(CancellationToken ct = default) => AsTargets(await GetVolumesAsync(ct));
+
+    /// <summary>The volumes as places to browse, by name.</summary>
+    public static IReadOnlyList<BackupTarget> AsTargets(IEnumerable<VolumeInfo> volumes) =>
+        volumes.Select(v => new BackupTarget(v.MountPoint, v.Devices.FirstOrDefault(), v.FileSystem, v.TotalBytes, v.FreeBytes, null, false, v.Name))
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
     public async Task<BackupDiskStatus> CheckBackupDiskAsync(string dir, string? id, CancellationToken ct = default)

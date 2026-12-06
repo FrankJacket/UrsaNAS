@@ -212,6 +212,63 @@ In Visual Studio, the `fake` launch profile of both projects does the same (agen
 
 In Visual Studio, a first-chance `NavigationException` at start-up on `/setup` is normal (Blazor's way of redirecting while rendering on the server, when no account exists yet). Continue, or untick "Break when this exception type is thrown".
 
+### Test machine on Hyper-V
+
+A Linux virtual machine on Hyper-V is a convenient test target. Create it as a **Generation 2** machine with a Debian or Ubuntu install, then adjust these settings (run PowerShell as administrator, with the machine shut off; `<vm>` is its name):
+
+```powershell
+# Secure Boot: Linux needs the "Microsoft UEFI Certificate Authority" template (the default Windows one refuses to boot it).
+Set-VMFirmware -VMName <vm> -SecureBootTemplate MicrosoftUEFICertificateAuthority
+
+# Nested virtualization: lets the NAS run virtual machines (/dev/kvm) and LXC containers inside it.
+Set-VMProcessor -VMName <vm> -ExposeVirtualizationExtensions $true -Count 4
+
+# Fixed memory: nested virtualization does not work with dynamic memory.
+Set-VMMemory -VMName <vm> -DynamicMemoryEnabled $false -StartupBytes 8GB
+
+# MAC address spoofing: needed for the virtual machines and containers of the NAS to have their own network address (bridges).
+Get-VMNetworkAdapter -VMName <vm> | Set-VMNetworkAdapter -MacAddressSpoofing On
+```
+
+- **Network:** the `Default Switch` gives the machine a name (`<hostname>.mshome.net`) that follows its address across restarts. That is the name the deploy script uses by default. Bridged guests (virtual machines or containers on the NAS network) get an address from the Hyper-V network only, not from your home router; use an external switch if you need the latter.
+- **Disks:** to test disks, volumes, mirrors and ZFS pools, add several small virtual hard disks to the machine (SCSI controller). They appear as free disks in the interface.
+- **Checking:** inside the machine, `ls /dev/kvm` must exist and `egrep -c '(vmx|svm)' /proc/cpuinfo` must be above 0.
+- Take a checkpoint of the clean machine before testing the installation: you will come back to it often.
+
+### Passwordless deployment over SSH
+
+`deploy.ps1` connects with `ssh -o BatchMode=yes`, so it never asks for a password: it needs a key, and `sudo` must not ask for one either.
+
+1. **Create a key on Windows** (once; keep an empty passphrase, or use `ssh-agent` to hold it):
+
+   ```powershell
+   ssh-keygen -t ed25519
+   ```
+
+2. **Copy the public key to the target** (this one time, the password is asked). Windows has no `ssh-copy-id`:
+
+   ```powershell
+   type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh ursanas@Ursa.mshome.net "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+   ```
+
+3. **Allow `sudo` without a password** for that user on the target. Edit through `visudo` (a mistake in `/etc/sudoers.d` can lock you out of `sudo`):
+
+   ```bash
+   echo 'ursanas ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/ursanas
+   sudo chmod 440 /etc/sudoers.d/ursanas
+   sudo visudo -cf /etc/sudoers.d/ursanas     # must print "parsed OK"
+   ```
+
+   Replace `ursanas` with the user you deploy as. The deployment runs `sudo sh install.sh` without a terminal, so a password prompt there would make it fail.
+
+4. **Check**: both commands must answer without any prompt.
+
+   ```powershell
+   ssh -o BatchMode=yes ursanas@Ursa.mshome.net 'sudo -n true && echo OK'
+   ```
+
+If the first connection to a new machine fails on the host key, connect once by hand (`ssh ursanas@Ursa.mshome.net`) and accept it; after a reinstall of the machine, remove the old entry with `ssh-keygen -R Ursa.mshome.net`. Use a dedicated user and a dedicated key for a test machine only: `NOPASSWD:ALL` is not something to grant on a machine that holds your data.
+
 ### Interface texts
 
 Texts are written in English in the code, for example `L["Save"]`. Each text needs its translation in `src/Nas.Web/Localization/French.cs`, otherwise a test fails.

@@ -10,8 +10,8 @@
         <MudTabs @bind-ActivePanelIndex="tab" Elevation="0" Rounded="false" TabPanelsClass="pt-4" KeepPanelsAlive="true">
             <MudTabPanel Text="@L["General"]">
                 <MudTextField @bind-Value="name" Label="@L["Share name"]" Disabled="@(busy || current is not null)" AutoFocus="@(current is null)"
-                              HelperText="@(storage == Plain ? L["Folder: {0}", $"/srv/nas/{name}"] : null)" />
-                <MudSelect T="string" @bind-Value="storage" Label="@L["Volume"]" Disabled="busy" HelperText="@StorageHelp">
+                              HelperText="@(storage == Plain ? L["Folder: {0}", $"/srv/nas/{name}"] : (Volume is not null && FolderPath is not null && current is null ? (FolderPath.Length == 0 ? L["The whole volume is shared."] : L["The folder “{0}” of the volume is shared.", FolderPath]) : L["A folder with this name is created in the volume: it is the share."]))" />
+                <MudSelect T="string" @bind-Value="storage" Label="@L["Volume"]" Disabled="@(busy || (current is null && Volume is not null))" HelperText="@StorageHelp">
                     @if (OnPlainFolder)
                     {
                         <MudSelectItem T="string" Value="@Plain">@L["Plain folder ({0})", $"/srv/nas/{name}"]</MudSelectItem>
@@ -89,6 +89,10 @@
     /// <summary>The volumes this share can be made on (those no other share uses, and the one this share is on).</summary>
     [Parameter] public IReadOnlyList<ShareVolume> Choices { get; set; } = [];
 
+    /// <summary>For a new share made from the File Manager: the volume (as <see cref="ShareVolume.Value"/>) and the folder of that volume, relative to its root (empty = the whole volume), that it exposes. The folder exists already.</summary>
+    [Parameter] public string? Volume { get; set; }
+    [Parameter] public string? FolderPath { get; set; }
+
     /// <summary>Onglet affiché à l'ouverture : 0 = général, 1 = permissions.</summary>
     [Parameter] public int StartTab { get; set; }
 
@@ -101,6 +105,10 @@
     bool readOnly, acl = true; // un nouveau partage est en permissions avancées dès que son stockage le permet
 
     static string Current(ShareDef s) => s.Disk is not null ? DiskPrefix + s.Disk : s.Dataset ?? Plain;
+
+    /// <summary>A share on a volume is a folder of its own, named after the share and made in the volume; an existing share keeps its folder while it stays on the same volume.</summary>
+    string? FolderFor() => storage == Plain ? null : current is not null && Current(current) == storage ? current.Folder
+        : current is null && Volume is not null && FolderPath is not null ? (FolderPath.Length == 0 ? null : FolderPath) : name.Trim();
 
     string? FsType => Choices.FirstOrDefault(v => v.Value == storage)?.Fs;
 
@@ -124,7 +132,12 @@
     protected override void OnInitialized()
     {
         tab = StartTab;
-        if (Existing is null) { storage = Choices.FirstOrDefault()?.Value ?? ""; return; }
+        if (Existing is null)
+        {
+            storage = Volume ?? Choices.FirstOrDefault()?.Value ?? "";
+            if (FolderPath is { Length: > 0 }) { var last = FolderPath[(FolderPath.LastIndexOf('/') + 1)..]; if (Rules.ValidateShareName(last) is null) name = last; }
+            return;
+        }
         current = Existing;
         name = Existing.Name;
         comment = Existing.Comment;
@@ -158,7 +171,8 @@
             var def = new ShareDef(name.Trim(), comment.Trim(), readOnly, selected.OrderBy(u => u, StringComparer.Ordinal).ToList(), storage == Plain || storage.StartsWith(DiskPrefix, StringComparison.Ordinal) ? null : storage, useAcl,
                 nfsOn ? new NfsExport(nfsClients.Split([' ', ',', ';', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries).ToList(), nfsRo) : null,
                 ftpOn ? new FtpAccess(ftpUsers.OrderBy(u => u, StringComparer.Ordinal).ToList(), ftpRo) : null,
-                storage.StartsWith(DiskPrefix, StringComparison.Ordinal) ? storage[DiskPrefix.Length..] : null);
+                storage.StartsWith(DiskPrefix, StringComparison.Ordinal) ? storage[DiskPrefix.Length..] : null,
+                FolderFor());
             var isNew = current is null;
             await Ops.SaveShareAsync(def, isNew);
             current = def;

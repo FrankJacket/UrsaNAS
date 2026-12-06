@@ -76,12 +76,38 @@ public class ShareDatasetTests : IDisposable
     }
 
     [Fact]
+    public void Plusieurs_partages_sur_un_volume_chacun_dans_son_dossier()
+    {
+        var known = new HashSet<string> { "alice" };
+        var a = new ShareDef("photos", "", false, ["alice"], "tank/data", Folder: "photos");
+        var b = new ShareDef("videos", "", false, ["alice"], "tank/data", Folder: "videos");
+        Assert.Null(Rules.ValidateShares([a, b], known));
+        // Same folder, or one inside the other, or the whole volume: refused.
+        Assert.Contains("overlaps", Rules.ValidateShares([a, b with { Folder = "photos" }], known));
+        Assert.Contains("overlaps", Rules.ValidateShares([a, b with { Folder = "photos/2026" }], known));
+        Assert.Contains("overlaps", Rules.ValidateShares([a, b with { Folder = null }], known));
+        Assert.NotNull(Rules.ValidateShares([a with { Folder = "../x" }], known));
+        Assert.NotNull(Rules.ValidateShares([a with { Folder = "/abs" }], known));
+        Assert.NotNull(Rules.ValidateShares([a with { Dataset = null }], known)); // a folder needs a volume
+    }
+
+    [Fact]
+    public void Le_chemin_du_partage_est_son_dossier_dans_le_volume()
+    {
+        var paths = new Dictionary<string, string> { ["tank/data"] = "/srv/zfs/tank/data" };
+        Assert.Equal("/srv/zfs/tank/data/photos", ShareConf.PathOf(new ShareDef("photos", "", false, [], "tank/data", Folder: "photos"), "/srv/nas", paths));
+        Assert.Equal("/srv/zfs/tank/data", ShareConf.PathOf(new ShareDef("p", "", false, [], "tank/data"), "/srv/nas", paths));
+        Assert.Equal("/storage/disk/music", ShareConf.PathOf(new ShareDef("music", "", false, [], Disk: "/storage/disk", Folder: "music"), "/srv/nas"));
+        Assert.Equal("/srv/nas/old", ShareConf.PathOf(new ShareDef("old", "", false, []), "/srv/nas"));
+    }
+
+    [Fact]
     public void Deux_partages_ne_peuvent_pas_partager_le_meme_jeu()
     {
         var known = new HashSet<string> { "alice" };
         var a = new ShareDef("a", "", false, ["alice"], "tank/photos");
         Assert.Null(Rules.ValidateShares([a], known));
-        Assert.Contains("already used", Rules.ValidateShares([a, a with { Name = "b" }], known));
+        Assert.Contains("overlaps", Rules.ValidateShares([a, a with { Name = "b" }], known));
         Assert.NotNull(Rules.ValidateShares([a with { Dataset = "tank" }], known)); // racine d'un pool refusée
         Assert.NotNull(Rules.ValidateShares([a with { Dataset = "tank/../x" }], known));
     }
