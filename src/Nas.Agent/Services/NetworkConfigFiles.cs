@@ -99,8 +99,10 @@ public static partial class NetplanConfig
         sb.Append("      dhcp4: ").Append(v4.Mode == "auto" ? "true" : "false").Append('\n');
         sb.Append("      dhcp6: ").Append(v6.Mode == "auto" ? "true" : "false").Append('\n');
         sb.Append("      accept-ra: ").Append(v6.Mode == "auto" ? "true" : "false").Append('\n');
-        if (v4.Mode == "auto" && v4.DnsMode == "manual") sb.Append("      dhcp4-overrides:\n        use-dns: false\n");
-        if (v6.Mode == "auto" && v6.DnsMode == "manual") sb.Append("      dhcp6-overrides:\n        use-dns: false\n");
+        // Take the search domain from DHCP: systemd-networkd ignores it by default, and without a domain on the link
+        // systemd-resolved neither completes short names nor sends names ending in .local to the name servers.
+        if (v4.Mode == "auto") sb.Append("      dhcp4-overrides:\n        use-domains: true\n").Append(v4.DnsMode == "manual" ? "        use-dns: false\n" : "");
+        if (v6.Mode == "auto") sb.Append("      dhcp6-overrides:\n        use-domains: true\n").Append(v6.DnsMode == "manual" ? "        use-dns: false\n" : "");
 
         var addresses = new List<string>();
         if (v4.Mode == "manual") addresses.Add($"{v4.Address}/{NetRules.PrefixOf4(v4.Netmask)}");

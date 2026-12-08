@@ -156,8 +156,19 @@ public class NetworkConfigFilesTests
     {
         var req = Auto with { Ipv4 = new NetIpConfig("auto", null, null, null, "manual", ["1.1.1.1"]) };
         var y = NetplanConfig.Generate(req, "ethernets");
-        Assert.Contains("dhcp4-overrides:\n        use-dns: false", y);
+        Assert.Contains("dhcp4-overrides:\n        use-domains: true\n        use-dns: false\n", y);
+        Assert.Contains("dhcp6-overrides:\n        use-domains: true\n      ", y);
         Assert.Contains("addresses: [1.1.1.1]", y);
+    }
+
+    [Fact]
+    public void NetplanAutoTakesTheSearchDomainOfDhcp()
+    {
+        var y = NetplanConfig.Generate(Auto, "ethernets");
+        Assert.Contains("dhcp4-overrides:\n        use-domains: true\n", y);
+        Assert.Contains("dhcp6-overrides:\n        use-domains: true\n", y);
+        Assert.DoesNotContain("use-dns", y);
+        Assert.DoesNotContain("overrides", NetplanConfig.Generate(Static, "ethernets"));
     }
 
     const string Interfaces = """
