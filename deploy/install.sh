@@ -134,6 +134,14 @@ for u in $OFF_UNITS; do systemctl disable --now "$u" >/dev/null 2>&1 || true; do
 # wsdd2 announces the NAS to the Windows computers (WS-Discovery): without it, it is missing from their Network window.
 # It follows file sharing: running when smbd is switched on, stopped when it is off.
 if apt_install wsdd2; then
+  if [ "$OS_ID" = ubuntu ]; then
+    # On Ubuntu its LLMNR replies carry only the link-local IPv6 address (none for the Open vSwitch bridge), and Windows
+    # then fails to reach the NAS by name: keep WS-Discovery only, names go through the DNS of the router.
+    mkdir -p /etc/systemd/system/wsdd2.service.d
+    printf '[Service]\nExecStart=\nExecStart=/usr/sbin/wsdd2 -w\n' > /etc/systemd/system/wsdd2.service.d/ursanas-wsd-only.conf
+    systemctl daemon-reload
+    systemctl try-restart wsdd2 >/dev/null 2>&1 || true
+  fi
   if systemctl is-enabled --quiet smbd 2>/dev/null; then systemctl enable --now wsdd2 >/dev/null 2>&1 || warn "wsdd2 could not be started"
   else systemctl disable --now wsdd2 >/dev/null 2>&1 || true; fi
 else
