@@ -44,7 +44,11 @@ public partial class SystemSettingsService(ICommandRunner run, IConfiguration cf
         if (!r.NtpEnabled && r.LocalTime is { } manual && manual.Year is < 2000 or > 2100)
             throw new OperationException(Msg.F("The date must be between the years {0} and {1}.", 2000, 2100));
 
-        if (current.TimeZone != r.TimeZone) Check(await run.RunAsync("timedatectl", ["set-timezone", r.TimeZone], ct: ct), "Changing the time zone");
+        if (current.TimeZone != r.TimeZone)
+        {
+            Check(await run.RunAsync("timedatectl", ["set-timezone", r.TimeZone], ct: ct), "Changing the time zone");
+            TimeZoneInfo.ClearCachedData(); // .NET reads the zone once per process: local times of the agent follow the new one
+        }
 
         var serversChanged = servers != current.NtpServer;
         if (serversChanged) WriteServers(servers);

@@ -14,9 +14,12 @@ if ($LASTEXITCODE) { throw 'publish Nas.Agent a échoué' }
 dotnet publish "$root/src/Nas.Web" -c Release -r linux-x64 --self-contained -o "$out/Nas.Web" | Out-Null
 if ($LASTEXITCODE) { throw 'publish Nas.Web a échoué' }
 Copy-Item "$root/deploy/ursanas-agent.service", "$root/deploy/ursanas-web.service", "$root/deploy/install.sh", "$root/deploy/update-apply.sh" $out
+# The agent reads the installed version from /opt/ursanas/VERSION before its own: a development build replaces the one left
+# by the last release with 0.0.0-dev (as in Directory.Build.props), so that the Updates page offers the latest release.
+[System.IO.File]::WriteAllText((Join-Path $out 'VERSION'), '0.0.0-dev')
 
 $tar = Join-Path $out 'ursanas.tar'
-tar -cf $tar -C $out Nas.Agent Nas.Web ursanas-agent.service ursanas-web.service install.sh update-apply.sh
+tar -cf $tar -C $out Nas.Agent Nas.Web ursanas-agent.service ursanas-web.service install.sh update-apply.sh VERSION
 if ($LASTEXITCODE) { throw 'tar a échoué' }
 
 scp -q $tar "${Target}:ursanas.tar"

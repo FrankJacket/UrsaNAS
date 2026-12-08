@@ -32,6 +32,8 @@ public class UpdateOperations(AgentClient agent, Repo repo, AuthenticationStateP
             await repo.AuditAsync(actor, "Date and time settings rejected", $"{detail} — {ex.Message}");
             throw;
         }
+        // .NET reads the time zone once per process: without this, schedules keep the old zone until the service restarts.
+        TimeZoneInfo.ClearCachedData();
         await repo.AuditAsync(actor, "Date and time settings changed", detail);
     }
 
