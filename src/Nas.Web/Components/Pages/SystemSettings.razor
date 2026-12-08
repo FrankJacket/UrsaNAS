@@ -127,14 +127,23 @@
                         <HeaderContent><MudTh>@L["Package"]</MudTh><MudTh>@L["Installed"]</MudTh><MudTh>@L["Available"]</MudTh><MudTh></MudTh></HeaderContent>
                         <RowTemplate>
                             <MudTd>
-                                <MudTooltip Text="@context.Name">
-                                    <b>@Friendly(context.Name)</b>
-                                </MudTooltip>
+                                @if (context.Items.Count == 1)
+                                {
+                                    <MudTooltip Text="@context.Items[0].Name">
+                                        <b>@context.Label</b>
+                                    </MudTooltip>
+                                }
+                                else
+                                {
+                                    @* Several packages under one friendly name: their real names, in small type. *@
+                                    <b>@context.Label</b>
+                                    <MudText Typo="Typo.caption" Class="d-block">@string.Join(", ", context.Items.Select(p => p.Name))</MudText>
+                                }
                             </MudTd>
-                            <MudTd>@context.Installed</MudTd>
-                            <MudTd>@context.Candidate</MudTd>
+                            <MudTd>@string.Join(", ", context.Items.Select(p => p.Installed).Distinct())</MudTd>
+                            <MudTd>@string.Join(", ", context.Items.Select(p => p.Candidate).Distinct())</MudTd>
                             <MudTd>
-                                @if (context.ManualOnly)
+                                @if (context.Items.Any(p => p.ManualOnly))
                                 {
                                     <MudTooltip Text="@L["Updating it restarts an important service or changes the kernel: never done automatically by default."]">
                                         <MudChip T="string" Size="Size.Small" Color="Color.Warning">@L["Manual only"]</MudChip>
@@ -359,7 +368,7 @@
     AppUpdateInfo? app;
     PackageUpdates? pkgs;
     AppInstallStatus install = new("idle", null, null, DateTimeOffset.UtcNow);
-    HashSet<PackageUpdate> selected = []; // lié à MudTable (MultiSelection)
+    HashSet<PackageGroup> selected = []; // bound to MudTable (MultiSelection)
     string channel = "stable";
     string? error;
     bool busy, checkingApp, checkingPkgs, showAll, installing, installingPkgs;
@@ -404,9 +413,21 @@
     string? backupError;
 
     System.Globalization.CultureInfo Culture => System.Globalization.CultureInfo.GetCultureInfo(L.Lang);
-    List<PackageUpdate> Shown => pkgs?.Items.Where(i => showAll || i.Tracked).ToList() ?? [];
-    /// <summary>Les paquets cochés qui sont encore affichés (un paquet coché puis masqué par « Afficher tous les paquets » ne compte plus).</summary>
-    List<PackageUpdate> Chosen => selected.Where(Shown.Contains).ToList();
+    /// <summary>One row per friendly name: packages that share it (QEMU, ZFS…) are updated together.</summary>
+    List<PackageGroup> Shown => (pkgs?.Items ?? []).Where(i => showAll || i.Tracked)
+        .GroupBy(p => Friendly(p.Name)).Select(g => new PackageGroup(g.Key, g.ToList())).ToList();
+    /// <summary>The packages of the checked rows that are still shown (a row hidden by "Show every package" no longer counts).</summary>
+    List<PackageUpdate> Chosen => Shown.Where(selected.Contains).SelectMany(g => g.Items).ToList();
+
+    /// <summary>A row of the package table. Two rows are the same row when they have the same name, so the selection survives a refresh.</summary>
+    sealed class PackageGroup(string label, List<PackageUpdate> items) : IEquatable<PackageGroup>
+    {
+        public string Label { get; } = label;
+        public List<PackageUpdate> Items { get; } = items;
+        public bool Equals(PackageGroup? other) => other is not null && other.Label == Label;
+        public override bool Equals(object? obj) => Equals(obj as PackageGroup);
+        public override int GetHashCode() => Label.GetHashCode(StringComparison.Ordinal);
+    }
 
     static string ServerUtcOffset()
     {
@@ -629,7 +650,7 @@
         var ok = await Dialogs.ShowMessageBoxAsync(L["Update packages"], message, yesText: L["Update"], cancelText: L["Cancel"]);
         if (ok != true) return;
         busy = true; installingPkgs = true; error = null;
-        pkgNames = string.Join(", ", names.Select(Friendly));
+        pkgNames = string.Join(", ", names.Select(Friendly).Distinct());
         pkgLines = [];
         using var progressCts = new CancellationTokenSource();
         _ = PollPackageProgressAsync(progressCts.Token);
