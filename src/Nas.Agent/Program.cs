@@ -67,7 +67,7 @@ public partial class Program
         builder.Services.AddSingleton<ProtocolService>();
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddSingleton<DiskFilesService>();
-        builder.Services.AddSingleton<TransferService>();
+        builder.Services.AddSingleton<FileJobService>();
         builder.Services.AddSingleton<DockerService>();
         if (builder.Configuration["URSANAS_FAKE"] == "1")
             builder.Services.AddSingleton<IRegistryClient, FakeRegistryClient>();
@@ -248,10 +248,14 @@ public partial class Program
             Guard(async () => { await a.SetFolderAsync(r, ct); return Results.NoContent(); }));
         app.MapPost("/acl/folder", (CreateFolderRequest r, AclService a, DiskFilesService d, CancellationToken ct) =>
             Guard(async () => { if (DiskFilesService.IsDisk(r.Share)) d.CreateFolder(r); else await a.CreateFolderAsync(r, ct); return Results.NoContent(); }));
-        app.MapPost("/acl/folder/move", (MoveFolderRequest r, AclService a, DiskFilesService d, TransferService t, CancellationToken ct) =>
-            Guard(async () => { if (r.DestShare is not null && r.DestShare != r.Share) await t.MoveAsync(r, ct); else if (DiskFilesService.IsDisk(r.Share)) d.Move(r); else await a.MoveFolderAsync(r, ct); return Results.NoContent(); }));
-        app.MapPost("/acl/folder/copy", (CopyFolderRequest r, AclService a, DiskFilesService d, TransferService t, CancellationToken ct) =>
-            Guard(async () => { if (r.DestShare is not null && r.DestShare != r.Share) await t.CopyAsync(r, ct); else if (DiskFilesService.IsDisk(r.Share)) d.Copy(r); else await a.CopyFolderAsync(r, ct); return Results.NoContent(); }));
+        app.MapPost("/acl/folder/move", (MoveFolderRequest r, AclService a, DiskFilesService d, CancellationToken ct) =>
+            Guard(async () => { if (DiskFilesService.IsDisk(r.Share)) d.Move(r); else await a.MoveFolderAsync(r, ct); return Results.NoContent(); }));
+        // Copies, and moves to another location, run in the background: they do not take the global lock.
+        app.MapGet("/filejobs", (FileJobService s) => Results.Ok(s.Statuses()));
+        app.MapPost("/filejobs", (FileJobRequest r, FileJobService s, CancellationToken ct) =>
+            Read(async () => { await s.StartAsync(r, ct); return Results.NoContent(); }));
+        app.MapPost("/filejobs/{id:long}/cancel", (long id, FileJobService s) => { s.Cancel(id); return Results.NoContent(); });
+        app.MapDelete("/filejobs/{id:long}", (long id, FileJobService s) => { s.Acknowledge(id); return Results.NoContent(); });
         app.MapDelete("/acl/folder", (string share, string path, bool? file, AclService a, DiskFilesService d, CancellationToken ct) =>
             Guard(async () => { if (DiskFilesService.IsDisk(share)) d.Delete(share, path, file == true); else await a.DeleteFolderAsync(share, path, file == true, ct); return Results.NoContent(); }));
         app.MapPost("/acl/reset", (ResetAclRequest r, AclService a, CancellationToken ct) =>

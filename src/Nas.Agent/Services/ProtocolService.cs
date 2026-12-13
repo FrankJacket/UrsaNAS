@@ -17,7 +17,7 @@ public static partial class ProtocolConf
         foreach (var s in shares)
         {
             if (s.Nfs is not { } nfs) continue;
-            var opts = $"{(nfs.ReadOnly ? "ro" : "rw")},sync,no_subtree_check,all_squash,anonuid={AnonUid},anongid={anonGid}";
+            var opts = $"{(nfs.ReadOnly || s.Locked ? "ro" : "rw")},sync,no_subtree_check,all_squash,anonuid={AnonUid},anongid={anonGid}";
             sb.Append(EscapePath(sharePaths[s.Name])).Append(' ')
               .Append(string.Join(' ', nfs.Clients.Select(c => $"{ExportClient(c)}({opts})"))).Append('\n');
         }
@@ -179,7 +179,7 @@ public sealed class ProtocolService(ICommandRunner run, IConfiguration cfg)
             foreach (var u in s.Ftp!.Users)
             {
                 users.Add(u);
-                binds.Add(new FtpBind($"{FtpRoot}/{u}/{s.Name}", sharePaths[s.Name], s.Ftp.ReadOnly));
+                binds.Add(new FtpBind($"{FtpRoot}/{u}/{s.Name}", sharePaths[s.Name], s.Ftp.ReadOnly || s.Locked));
             }
 
         if (settings.Tls) await EnsureCertificateAsync(ct);

@@ -202,34 +202,22 @@ public sealed class AclService(ICommandRunner run, UserService users, GroupServi
         { throw new OperationException(Msg.F("{0} failed ({1}): {2}", "Moving the folder", 1, e.Message)); }
     }
 
-    public async Task CopyFolderAsync(CopyFolderRequest r, CancellationToken ct = default)
-    {
-        var (source, target) = await PlanAsync(r.Share, r.Path, r.DestParent, r.NewName, r.IsFile, ct);
-        try { if (r.IsFile) File.Copy(source, target); else CopyDir(new DirectoryInfo(source), target); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        { throw new OperationException(Msg.F("{0} failed ({1}): {2}", "Copying the folder", 1, e.Message)); }
-        await ReceiveCopyAsync(r.Share, (r.DestParent.Length == 0 ? "" : r.DestParent + "/") + r.NewName, target, ct);
-    }
-
     /// <summary>
     /// Ce qu'une copie venue d'ailleurs reçoit dans un partage : elle appartient à l'agent, donc groupe et droits Unix de base comme partout,
     /// puis une ACL neutre (sinon Samba en fabriquerait une depuis les droits Unix) avant que l'héritage de la destination ne s'y applique.
     /// </summary>
     public async Task ReceiveCopyAsync(string share, string rel, string target, CancellationToken ct)
     {
-        Check(await run.RunAsync("chgrp", ["-R", UserService.Group, target], ct: ct), "Copying the folder");
-        Check(await run.RunAsync("find", [target, "-type", "d", "-exec", "chmod", "2770", "{}", "+"], ct: ct), "Copying the folder");
-        Check(await run.RunAsync("find", [target, "-type", "f", "-exec", "chmod", "0660", "{}", "+"], ct: ct), "Copying the folder");
+        await ShareRightsAsync(target, ct);
         if (await IsAclShareAsync(share, ct)) await ResetTreeAsync(share, rel, ct); // un partage ordinaire n'a pas d'ACL à réinitialiser
     }
 
-    internal static void CopyDir(DirectoryInfo from, string to)
+    /// <summary>The group and Unix rights that everything has in a share.</summary>
+    public async Task ShareRightsAsync(string target, CancellationToken ct)
     {
-        Directory.CreateDirectory(to);
-        foreach (var f in from.EnumerateFiles())
-            if (f.LinkTarget is null) f.CopyTo(Path.Combine(to, f.Name));
-        foreach (var d in from.EnumerateDirectories())
-            if (d.LinkTarget is null) CopyDir(d, Path.Combine(to, d.Name));
+        Check(await run.RunAsync("chgrp", ["-R", UserService.Group, target], ct: ct), "Copying the folder");
+        Check(await run.RunAsync("find", [target, "-type", "d", "-exec", "chmod", "2770", "{}", "+"], ct: ct), "Copying the folder");
+        Check(await run.RunAsync("find", [target, "-type", "f", "-exec", "chmod", "0660", "{}", "+"], ct: ct), "Copying the folder");
     }
 
     /// <summary>Supprime un dossier et tout son contenu (jamais la racine du partage ; les liens symboliques ne sont pas suivis).</summary>

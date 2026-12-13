@@ -218,14 +218,22 @@ public class AgentClient(HttpClient http)
     public async Task CreateFolderAsync(CreateFolderRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("acl/folder", req, ct), ct);
 
-    public async Task ResetAclAsync(string share, CancellationToken ct = default) =>
-        await EnsureOkAsync(await http.PostAsJsonAsync("acl/reset", new ResetAclRequest(share), ct), ct);
+    public async Task ResetAclAsync(string share, string path = "", CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("acl/reset", new ResetAclRequest(share, path), ct), ct);
 
     public async Task MoveFolderAsync(MoveFolderRequest req, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.PostAsJsonAsync("acl/folder/move", req, ct), ct);
 
-    public async Task CopyFolderAsync(CopyFolderRequest req, CancellationToken ct = default) =>
-        await EnsureOkAsync(await http.PostAsJsonAsync("acl/folder/copy", req, ct), ct);
+    public async Task StartFileJobAsync(FileJobRequest req, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsJsonAsync("filejobs", req, ct), ct);
+
+    public Task<IReadOnlyList<FileJobStatus>> GetFileJobsAsync(CancellationToken ct = default) => GetListAsync<FileJobStatus>("filejobs", ct);
+
+    public async Task CancelFileJobAsync(long id, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.PostAsync($"filejobs/{id}/cancel", null, ct), ct);
+
+    public async Task AcknowledgeFileJobAsync(long id, CancellationToken ct = default) =>
+        await EnsureOkAsync(await http.DeleteAsync($"filejobs/{id}", ct), ct);
 
     public async Task DeleteFolderAsync(string share, string path, bool isFile = false, CancellationToken ct = default) =>
         await EnsureOkAsync(await http.DeleteAsync($"acl/folder?share={Uri.EscapeDataString(share)}&path={Uri.EscapeDataString(path)}&file={(isFile ? "true" : "false")}", ct), ct);

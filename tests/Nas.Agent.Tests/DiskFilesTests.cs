@@ -72,20 +72,13 @@ public class DiskFilesTests : IDisposable
     }
 
     [Fact]
-    public void Renomme_deplace_et_copie_dossiers_et_fichiers()
+    public void Renomme_et_deplace_dossiers_et_fichiers()
     {
         _svc.Move(new MoveFolderRequest(Usb, "docs/a.txt", "docs", "z.txt", true));
         Assert.True(File.Exists(Path.Combine(_usb, "docs", "z.txt")));
 
         _svc.Move(new MoveFolderRequest(Usb, "docs/2024", "", "archive", false));
         Assert.Equal("beta", File.ReadAllText(Path.Combine(_usb, "archive", "b.txt")));
-
-        _svc.Copy(new CopyFolderRequest(Usb, "archive", "docs", "copy", false));
-        Assert.Equal("beta", File.ReadAllText(Path.Combine(_usb, "docs", "copy", "b.txt")));
-        Assert.True(File.Exists(Path.Combine(_usb, "archive", "b.txt"))); // l'original reste
-
-        _svc.Copy(new CopyFolderRequest(Usb, "root.txt", "docs", "root - copy.txt", true));
-        Assert.Equal("r", File.ReadAllText(Path.Combine(_usb, "docs", "root - copy.txt")));
     }
 
     [Fact]

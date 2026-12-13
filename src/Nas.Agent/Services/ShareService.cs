@@ -19,7 +19,9 @@ public static class ShareConf
             sb.Append('\n').Append('[').Append(s.Name).Append("]\n");
             if (!string.IsNullOrWhiteSpace(s.Comment)) sb.Append("   comment = ").Append(s.Comment.Trim().Replace("%", "%%")).Append('\n');
             sb.Append("   path = ").Append(PathOf(s, shareRoot, datasetPaths)).Append('\n');
-            sb.Append("   read only = ").Append(s.ReadOnly && !s.Acl ? "yes" : "no").Append('\n'); // en mode permissions, les règles décident
+            if (s.Locked) sb.Append(LockedMark).Append('\n');
+            // In permissions mode the rules decide, except while the folder is being moved: then nobody writes.
+            sb.Append("   read only = ").Append(s.Locked || (s.ReadOnly && !s.Acl) ? "yes" : "no").Append('\n');
             sb.Append("   guest ok = no\n");
             sb.Append("   browseable = yes\n");
             if (s.Acl)
@@ -35,12 +37,29 @@ public static class ShareConf
                 // Les administrateurs entrent dans tous les partages et y ont tous les droits, même en lecture seule.
                 sb.Append("   valid users = ").Append(string.Join(' ', s.ValidUsers.Append(AdminsRef))).Append('\n');
                 sb.Append("   admin users = ").Append(AdminsRef).Append('\n');
-                if (s.ReadOnly) sb.Append("   write list = ").Append(AdminsRef).Append('\n');
+                if (s.ReadOnly && !s.Locked) sb.Append("   write list = ").Append(AdminsRef).Append('\n');
             }
             sb.Append("   create mask = 0660\n");
             sb.Append("   directory mask = 2770\n");
         }
         return sb.ToString();
+    }
+
+    const string LockedMark = "   ; read-only while its folder is moved";
+
+    /// <summary>For each share of a configuration written by <see cref="Render"/>: its folder, and whether it is locked.</summary>
+    public static Dictionary<string, (string Path, bool Locked)> Places(string conf)
+    {
+        var places = new Dictionary<string, (string, bool)>(StringComparer.OrdinalIgnoreCase);
+        var locked = false;
+        var share = "";
+        foreach (var line in conf.Split('\n').Select(l => l.Trim()))
+        {
+            if (line.StartsWith('[') && line.EndsWith(']')) (share, locked) = (line[1..^1], false);
+            else if (share.Length > 0 && line.StartsWith("path = ", StringComparison.Ordinal)) places[share] = (line["path = ".Length..], locked);
+            else if (line == LockedMark.Trim() && places.TryGetValue(share, out var place)) places[share] = (place.Item1, locked = true);
+        }
+        return places;
     }
 
     public static string PathFor(string shareRoot, string name) => shareRoot.TrimEnd('/') + "/" + name;
@@ -139,6 +158,13 @@ public sealed class ShareService(ICommandRunner run, UserService users, IConfigu
         }
 
         Check(await run.RunAsync("smbcontrol", ["all", "reload-config"], ct: ct), "Reloading Samba");
+
+        // A connected client keeps the old folder, and its write access, of a share that moved or got locked: disconnect it,
+        // it reconnects to the share as it is now.
+        var now = ShareConf.Places(ShareConf.Render(shares, ShareRoot, datasetPaths));
+        foreach (var (name, before) in ShareConf.Places(previous ?? ""))
+            if (now.TryGetValue(name, out var after) && after != before)
+                await run.RunAsync("smbcontrol", ["all", "close-share", name], ct: ct); // nobody connected is not a failure
 
         if (protocols is not null)
         {

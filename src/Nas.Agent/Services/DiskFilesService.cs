@@ -3,7 +3,7 @@ using Nas.Contracts;
 namespace Nas.Agent.Services;
 
 /// <summary>
-/// Gestionnaire de fichiers sur un disque monté (USB…) : parcourir, créer un dossier, renommer, déplacer, copier, supprimer.
+/// Gestionnaire de fichiers sur un disque monté (USB…) : parcourir, créer un dossier, renommer, déplacer, supprimer (les copies : FileJobService).
 /// Le disque est repéré par son point de montage, validé comme pour les sauvegardes (sous /mnt, /media… et réellement monté) ;
 /// les chemins sont relatifs à ce point de montage, sans « .. » et sans lien symbolique. Pas de permissions : NTFS et exFAT n'ont pas d'ACL.
 /// </summary>
@@ -80,14 +80,6 @@ public sealed class DiskFilesService(BackupService backup)
         try { if (r.IsFile) File.Move(source, target); else Directory.Move(source, target); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { throw new OperationException(Msg.F("{0} failed ({1}): {2}", "Moving the folder", 1, e.Message)); }
-    }
-
-    public void Copy(CopyFolderRequest r)
-    {
-        var (source, target) = Plan(r.Share, r.Path, r.DestParent, r.NewName, r.IsFile);
-        try { if (r.IsFile) File.Copy(source, target); else AclService.CopyDir(new DirectoryInfo(source), target); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        { throw new OperationException(Msg.F("{0} failed ({1}): {2}", "Copying the folder", 1, e.Message)); }
     }
 
     public void Delete(string dir, string path, bool isFile)

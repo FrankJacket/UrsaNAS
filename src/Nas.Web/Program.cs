@@ -82,6 +82,10 @@ b.Services.AddScoped<BackupCoordinator>();
 b.Services.AddScoped<BackupOperations>();
 b.Services.AddHostedService<BackupMonitor>();
 
+b.Services.AddSingleton<FileJobRepo>();
+b.Services.AddScoped<FileJobCoordinator>();
+b.Services.AddHostedService<FileJobMonitor>();
+
 b.Services.AddSingleton<ScheduledTaskRepo>();
 b.Services.AddScoped<ScheduledTaskCoordinator>();
 b.Services.AddScoped<ScheduledTaskOperations>();

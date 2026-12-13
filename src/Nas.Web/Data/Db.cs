@@ -65,6 +65,12 @@ public class Db
             HasError INTEGER NOT NULL DEFAULT 0, HasCancel INTEGER NOT NULL DEFAULT 0, HasInterrupt INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS IX_ScheduledTaskRuns_Task ON ScheduledTaskRuns(TaskId, Id);
         """);
+        c.Execute("""
+        CREATE TABLE IF NOT EXISTS FileJobs(Id INTEGER PRIMARY KEY AUTOINCREMENT, Move INTEGER NOT NULL, Location TEXT NOT NULL, Path TEXT NOT NULL,
+            DestLocation TEXT NOT NULL, DestParent TEXT NOT NULL, NewName TEXT NOT NULL, IsFile INTEGER NOT NULL, Actor TEXT NOT NULL,
+            CreatedUtc TEXT NOT NULL, EndedUtc TEXT NULL, Status TEXT NULL, Message TEXT NULL); -- background copies and moves
+        """);
+        AddColumn(c, "FileJobs", "LockedShares", "TEXT NOT NULL DEFAULT ''"); // shares kept read-only while their folder is moved
         AddColumn(c, "ScheduledTasks", "Script", "TEXT NOT NULL DEFAULT ''"); // “script” tasks: the Bash text
         AddColumn(c, "ScheduledTasks", "RunAs", "TEXT NOT NULL DEFAULT ''"); // the account that runs it
         AddColumn(c, "ScheduledTasks", "TimeoutMinutes", "INTEGER NOT NULL DEFAULT 60");

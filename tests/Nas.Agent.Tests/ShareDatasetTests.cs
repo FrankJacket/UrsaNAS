@@ -49,6 +49,36 @@ public class ShareDatasetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_share_whose_folder_changed_disconnects_its_clients()
+    {
+        ShareDef Films(string folder) => new("films", "", false, ["alice"], "tank/photos", Folder: folder);
+        ShareDef docs = new("docs", "", false, ["alice"]);
+        await _svc.ApplyAsync([Films("films"), docs]);
+        await _svc.ApplyAsync([Films("films"), docs]);
+        Assert.DoesNotContain(_run.Calls, c => c.File == "smbcontrol" && c.Args.Contains("close-share"));
+
+        await _svc.ApplyAsync([Films("movies"), docs]);
+
+        var closed = Assert.Single(_run.Calls, c => c.File == "smbcontrol" && c.Args.Contains("close-share"));
+        Assert.Equal("films", closed.Args[^1]);
+    }
+
+    [Fact]
+    public async Task A_locked_share_is_read_only_and_its_clients_are_disconnected()
+    {
+        ShareDef films = new("films", "", false, ["alice"], "tank/photos", Acl: false);
+        await _svc.ApplyAsync([films]);
+        await _svc.ApplyAsync([films with { Locked = true }]);
+
+        Assert.Contains("read only = yes", Conf);
+        Assert.True(ShareConf.Places(Conf)["films"].Locked);
+        Assert.Single(_run.Calls, c => c.File == "smbcontrol" && c.Args.Contains("close-share"));
+
+        await _svc.ApplyAsync([films]);
+        Assert.Contains("read only = no", Conf);
+    }
+
+    [Fact]
     public async Task Les_partages_simples_ne_consultent_pas_zfs()
     {
         await _svc.ApplyAsync([new ShareDef("docs", "", false, ["alice"])]);

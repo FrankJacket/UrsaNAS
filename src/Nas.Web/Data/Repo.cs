@@ -89,8 +89,11 @@ public class Repo(Db db)
     public async Task<List<ShareDef>> GetSharesAsync()
     {
         using var c = db.Open();
+        // Locked while a move of its folder is not over: every list sent to the agent carries it.
+        var locked = (await c.QueryAsync<string>("SELECT LockedShares FROM FileJobs WHERE Status IS NULL"))
+            .SelectMany(n => n.Split('\n', StringSplitOptions.RemoveEmptyEntries)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return (await c.QueryAsync<ShareRow>("SELECT Name,Comment,ReadOnly,ValidUsers,Dataset,Acl,Nfs,Ftp,Disk,Folder FROM Shares ORDER BY Name"))
-            .Select(r => r.ToDef()).ToList();
+            .Select(r => r.ToDef()).Select(s => locked.Contains(s.Name) ? s with { Locked = true } : s).ToList();
     }
 
     public async Task UpsertShareAsync(ShareDef s)

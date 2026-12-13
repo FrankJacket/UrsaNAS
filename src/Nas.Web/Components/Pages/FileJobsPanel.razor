@@ -1,0 +1,122 @@
+@implements IDisposable
+@inject FileJobRepo Repo
+@inject FileJobCoordinator Jobs
+@inject AgentClient Agent
+@inject ISnackbar Snack
+
+@if (rows.Count > 0)
+{
+    <MudPaper Elevation="0" Outlined="true" Class="pa-2 mb-3" Style="max-height:220px; overflow:auto">
+        @foreach (var job in rows)
+        {
+            var s = live.GetValueOrDefault(job.Id);
+            <div class="d-flex align-center gap-3 py-1">
+                <MudIcon Icon="@(job.Move ? Icons.Material.Filled.DriveFileMove : Icons.Material.Filled.ContentCopy)" Size="Size.Small" />
+                <div style="flex:1; min-width:0">
+                    <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">
+                        @(job.Move ? L["Move {0} to:", Source(job)] : L["Copy {0} to:", Source(job)]) @Destination(job)
+                    </MudText>
+                    @if (job.Status is null)
+                    {
+                        <MudProgressLinear Indeterminate="@(s is not { State: FileJobState.Running, BytesTotal: > 0 })"
+                                           Value="@(s is { BytesTotal: > 0 } ? 100d * s.BytesDone / s.BytesTotal : 0)" Class="my-1" />
+                    }
+                    @if (job.Status is null && job.LockedShares.Length > 0)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block">@L["Read-only during the move: {0}", job.LockedShares.Replace("\n", ", ")]</MudText>
+                    }
+                    <MudText Typo="Typo.caption" Color="@(job.Status == "Failed" ? Color.Error : Color.Default)">@Detail(job, s)</MudText>
+                </div>
+                @if (job.Status is null)
+                {
+                    <RowAction Icon="@Icons.Material.Filled.Stop" Title="@L["Cancel"]" Color="Color.Warning"
+                               Disabled="@(s is { State: FileJobState.Finishing })" OnClick="() => Cancel(job)" />
+                }
+                else
+                {
+                    <RowAction Icon="@Icons.Material.Filled.Close" Title="@L["Remove from the list"]" OnClick="() => Dismiss(job)" />
+                }
+            </div>
+        }
+    </MudPaper>
+}
+
+@code {
+    /// <summary>Turns a location (share name or mount point) into what the user reads.</summary>
+    [Parameter] public Func<string, string> Place { get; set; } = p => p;
+    /// <summary>Raised when a job that was in progress has ended.</summary>
+    [Parameter] public EventCallback<FileJobRow> Finished { get; set; }
+
+    List<FileJobRow> rows = [];
+    Dictionary<long, FileJobStatus> live = new();
+    readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _ = LoopAsync();
+    }
+
+    async Task LoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+                if (rows.Any(r => r.Status is null)) await InvokeAsync(RefreshAsync);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public async Task RefreshAsync()
+    {
+        var before = rows.Where(r => r.Status is null).Select(r => r.Id).ToHashSet();
+        try
+        {
+            live = (await Agent.GetFileJobsAsync()).ToDictionary(s => s.Id);
+            if (live.Values.Any(s => s.Finished)) await Jobs.SyncAsync(); // without waiting for the monitor
+        }
+        catch (Exception e) when (e is AgentException or HttpRequestException) { }
+        rows = await Repo.GetAsync();
+        StateHasChanged();
+        foreach (var job in rows.Where(r => r.Status is not null && before.Contains(r.Id)).ToList())
+        {
+            if (job.Status == "Failed") Snack.Add(L.Translate(job.Message ?? ""), Severity.Error);
+            await Finished.InvokeAsync(job);
+        }
+    }
+
+    string Source(FileJobRow j) => Place(j.Location) + "/" + j.Path;
+    string Destination(FileJobRow j) => Place(j.DestLocation) + (j.DestParent.Length > 0 ? "/" + j.DestParent : "") + "/" + j.NewName;
+
+    string Detail(FileJobRow job, FileJobStatus? s) => job.Status switch
+    {
+        "Completed" => L["Completed"],
+        "Cancelled" => L["Cancelled"],
+        "Interrupted" => L["Interrupted."],
+        "Failed" => L.Translate(job.Message ?? ""),
+        _ => s?.State switch
+        {
+            FileJobState.Queued => L["Waiting"],
+            FileJobState.Running when s.BytesTotal > 0 => L["{0} of {1}", Fmt.Size(s.BytesDone, L.Lang), Fmt.Size(s.BytesTotal, L.Lang)] + (s.Current is null ? "" : " — " + s.Current),
+            FileJobState.Finishing => L["Applying permissions…"],
+            _ => L["Preparing…"],
+        },
+    };
+
+    async Task Cancel(FileJobRow job)
+    {
+        try { await Jobs.CancelAsync(job.Id); }
+        catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); }
+        catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); }
+        await RefreshAsync();
+    }
+
+    async Task Dismiss(FileJobRow job)
+    {
+        await Jobs.DismissAsync(job.Id);
+        await RefreshAsync();
+    }
+
+    public void Dispose() => _cts.Cancel();
+}

@@ -15,9 +15,10 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
 {
     // Statique : partagé par tous les circuits, car l'instance vit le temps d'une session.
     static readonly SemaphoreSlim _gate = new(1, 1);
+    internal static SemaphoreSlim Gate => _gate;
 
     /// <summary>L'administrateur connecté, tel qu'il apparaît dans le journal.</summary>
-    async Task<string> ActorAsync() => (await auth.GetAuthenticationStateAsync()).User.Identity?.Name ?? "unknown";
+    public async Task<string> ActorAsync() => (await auth.GetAuthenticationStateAsync()).User.Identity?.Name ?? "unknown";
 
     // ---- Utilisateurs (le rôle d'administrateur est l'appartenance au groupe « admins »)
     public const int MaxFullNameLength = 100;
@@ -141,6 +142,7 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
                 .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
             var before = all.FirstOrDefault(s => s.Name.Equals(share.Name, StringComparison.OrdinalIgnoreCase));
+            if (before?.Locked == true) throw new AgentException(Msg.F("Share “{0}” is being moved. Wait for the move to finish.", before.Name));
             await agent.ApplySharesAsync(next, await repo.GetFtpSettingsAsync());
             await repo.UpsertShareAsync(share);
             await repo.AuditAsync(await ActorAsync(), isNew ? "Share created" : "Share modified", share.Name);
@@ -172,6 +174,7 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
         {
             var all = await repo.GetSharesAsync();
             var removed = all.FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (removed?.Locked == true) throw new AgentException(Msg.F("Share “{0}” is being moved. Wait for the move to finish.", removed.Name));
             await agent.ApplySharesAsync(all.Where(s => s != removed).ToList(), await repo.GetFtpSettingsAsync());
             await repo.DeleteShareAsync(name);
             var detail = removed?.Dataset is { } ds
@@ -279,7 +282,7 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
     static string JoinPath(string parent, string name) => parent.Length == 0 ? name : parent + "/" + name;
     public static string ParentOf(string path) => path.LastIndexOf('/') is var i and >= 0 ? path[..i] : "";
 
-    static void CheckFolderArgs(string share, string path, string destParent, string newName)
+    internal static void CheckFolderArgs(string share, string path, string destParent, string newName)
     {
         if (!IsDisk(share) && Rules.ValidateShareName(share) is { } e1) throw new AgentException(e1);
         if (path.Length == 0) throw new AgentException(Msg.F("The share root has no parent folder."));
@@ -289,7 +292,9 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
     }
 
     /// <summary>Réécrit l'ACL d'un dossier avec ce que la base sait de lui et de ses parents (propagée à ce qu'il contient).</summary>
-    async Task ReapplyFolderAsync(string share, string path, Dictionary<string, FolderState> states)
+    Task ReapplyFolderAsync(string share, string path, Dictionary<string, FolderState> states) => ReapplyFolderAsync(agent, share, path, states);
+
+    internal static async Task ReapplyFolderAsync(AgentClient agent, string share, string path, Dictionary<string, FolderState> states)
     {
         var st = states.GetValueOrDefault(path) ?? new FolderState([]);
         await agent.SetFolderAclAsync(new SetFolderAclRequest(share, path, st.Rules, AclInheritance.Ancestors(path, states), st.Inherit));
@@ -305,74 +310,15 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
         await _gate.WaitAsync();
         try
         {
-            var acl = await UsesAclAsync(share);
+            await UsesAclAsync(share); // refuses an unknown share
             var newPath = JoinPath(destParent, newName);
+            var places = await FolderShares.LoadAsync(agent, repo);
+            places.CheckMove(share, path, share, newPath);
             await agent.MoveFolderAsync(new MoveFolderRequest(share, path, destParent, newName, isFile));
-            if (!acl)
-            {
-                await repo.AuditAsync(await ActorAsync(), destParent == ParentOf(path) ? "Folder renamed" : "Folder moved", $"{share}/{path} → {share}/{newPath}");
-                return;
-            }
-            if (!isFile) await repo.RenameFolderStatesAsync(share, path, newPath);
-            // Un fichier change de dossier : le dossier d'arrivée repropage ses droits (le fichier perd ceux de l'ancien parent).
-            if (destParent != ParentOf(path))
-                await ReapplyFolderAsync(share, isFile ? destParent : newPath, await repo.GetFolderStatesAsync(share));
-            await repo.AuditAsync(await ActorAsync(), destParent == ParentOf(path) ? "Folder renamed" : "Folder moved", $"{share}/{path} → {share}/{newPath}");
-        }
-        finally { _gate.Release(); }
-    }
-
-    /// <summary>Copie un dossier : la copie garde les règles propres de l'original et reçoit l'héritage de sa destination.</summary>
-    public async Task CopyFolderAsync(string share, string path, string destParent, string newName, bool isFile = false)
-    {
-        CheckFolderArgs(share, path, destParent, newName);
-        await _gate.WaitAsync();
-        try
-        {
-            var acl = await UsesAclAsync(share);
-            var newPath = JoinPath(destParent, newName);
-            await agent.CopyFolderAsync(new CopyFolderRequest(share, path, destParent, newName, isFile));
-            if (!acl)
-            {
-                await repo.AuditAsync(await ActorAsync(), "Folder copied", $"{share}/{path} → {share}/{newPath}");
-                return;
-            }
-            if (isFile)
-            {
-                await ReapplyFolderAsync(share, destParent, await repo.GetFolderStatesAsync(share)); // le fichier reçoit l'héritage de sa destination
-                await repo.AuditAsync(await ActorAsync(), "Folder copied", $"{share}/{path} → {share}/{newPath}");
-                return;
-            }
-            await repo.CopyFolderStatesAsync(share, path, newPath);
-            var states = await repo.GetFolderStatesAsync(share);
-            // De haut en bas : chaque dossier à règles propres est réécrit après son parent.
-            foreach (var p in new[] { newPath }.Concat(states.Keys.Where(k => k.StartsWith(newPath + "/", StringComparison.Ordinal)).OrderBy(k => k.Count(c => c == '/'))))
-                await ReapplyFolderAsync(share, p, states);
-            await repo.AuditAsync(await ActorAsync(), "Folder copied", $"{share}/{path} → {share}/{newPath}");
-        }
-        finally { _gate.Release(); }
-    }
-
-    /// <summary>
-    /// Copie ou déplace vers un autre partage ou un disque monté. Les permissions propres du dossier ne suivent pas : dans un partage à
-    /// permissions avancées, l'élément reçoit celles de sa destination ; en quittant un partage, ses règles propres sont oubliées.
-    /// </summary>
-    public async Task TransferFolderAsync(string share, string path, string destShare, string destParent, string newName, bool isFile, bool copy)
-    {
-        CheckFolderArgs(share, path, destParent, newName);
-        if (!IsDisk(destShare) && Rules.ValidateShareName(destShare) is { } e1) throw new AgentException(e1);
-        await _gate.WaitAsync();
-        try
-        {
-            var srcAcl = await UsesAclAsync(share);
-            var dstAcl = await UsesAclAsync(destShare);
-            var newPath = JoinPath(destParent, newName);
-            if (copy) await agent.CopyFolderAsync(new CopyFolderRequest(share, path, destParent, newName, isFile, destShare));
-            else await agent.MoveFolderAsync(new MoveFolderRequest(share, path, destParent, newName, isFile, destShare));
-            if (!copy && !isFile && srcAcl) await repo.DeleteFolderStatesAsync(share, path);
-            if (dstAcl) // le nouvel élément reçoit l'héritage de son nouveau parent
-                await ReapplyFolderAsync(destShare, isFile ? destParent : newPath, await repo.GetFolderStatesAsync(destShare));
-            await repo.AuditAsync(await ActorAsync(), copy ? "Folder copied" : "Folder moved", $"{share}/{path} → {destShare}/{newPath}");
+            var moved = await places.AfterMoveAsync(share, path, share, newPath, isFile, copied: false);
+            var actor = await ActorAsync();
+            await repo.AuditAsync(actor, destParent == ParentOf(path) ? "Folder renamed" : "Folder moved", $"{share}/{path} → {share}/{newPath}");
+            foreach (var name in moved) await repo.AuditAsync(actor, "Share modified", name);
         }
         finally { _gate.Release(); }
     }
@@ -385,9 +331,11 @@ public class NasOperations(AgentClient agent, Repo repo, IMailSender mail, Authe
         await _gate.WaitAsync();
         try
         {
-            var acl = await UsesAclAsync(share);
+            await UsesAclAsync(share);
+            var places = await FolderShares.LoadAsync(agent, repo);
+            if (!isFile) places.CheckDelete(share, path);
             await agent.DeleteFolderAsync(share, path, isFile);
-            if (!isFile && acl) await repo.DeleteFolderStatesAsync(share, path);
+            await places.AfterDeleteAsync(share, path, isFile);
             await repo.AuditAsync(await ActorAsync(), "Folder deleted", $"{share}/{path}");
         }
         finally { _gate.Release(); }

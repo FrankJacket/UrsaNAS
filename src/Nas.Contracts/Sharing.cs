@@ -21,8 +21,9 @@ public sealed record SetPasswordRequest(string Password);
 /// Un partage SMB. Le chemin n'est jamais fourni par l'appelant : sans <c>Dataset</c>, le dossier est
 /// <c>/srv/nas/&lt;Name&gt;</c> ; avec <c>Dataset</c> (ex. <c>tank/photos</c>), c'est le point de montage de ce jeu de données ZFS.
 /// <c>Folder</c>: a folder of the volume (relative path, e.g. <c>Videos/2026</c>); empty, the share is the whole volume.
+/// <c>Locked</c>: its folder is being moved, so it is read-only over SMB, NFS and FTP until the move ends.
 /// </summary>
-public sealed record ShareDef(string Name, string Comment, bool ReadOnly, IReadOnlyList<string> ValidUsers, string? Dataset = null, bool Acl = false, NfsExport? Nfs = null, FtpAccess? Ftp = null, string? Disk = null, string? Folder = null);
+public sealed record ShareDef(string Name, string Comment, bool ReadOnly, IReadOnlyList<string> ValidUsers, string? Dataset = null, bool Acl = false, NfsExport? Nfs = null, FtpAccess? Ftp = null, string? Disk = null, string? Folder = null, bool Locked = false);
 
 /// <summary>Export NFS d'un partage : clients autorisés (IP, réseau CIDR ou nom d'hôte). Les permissions avancées (ACL) ne s'appliquent pas par NFS.</summary>
 public sealed record NfsExport(IReadOnlyList<string> Clients, bool ReadOnly = false);

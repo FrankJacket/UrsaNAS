@@ -6,6 +6,7 @@
 @inject IDialogService Dialogs
 @inject ISnackbar Snack
 @inject ShareEditor Editor
+@inject FileJobCoordinator Jobs
 
 @if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["File Manager"]</MudText> }
 @if (error is not null)
@@ -35,6 +36,8 @@ else if (loaded)
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Lock" OnClick="() => OpenPermissions(selected)" Disabled="@(!CanFolder || NoPermissions)">@L["Permissions"]</MudButton>
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="Refresh">@L["Refresh"]</MudButton>
     </MudStack>
+
+    <FileJobsPanel @ref="jobsPanel" Place="LocationLabel" Finished="JobFinished" />
 
     @if (top.Children.Count == 0)
     {
@@ -187,6 +190,7 @@ else if (loaded)
     IReadOnlyCollection<TreeItemData<Node>> TopItems() => top.Children.Select(c => c.Data).ToList();
     string source = "Drives";
     Node? selected, menuNode;
+    FileJobsPanel? jobsPanel;
     MudMenu? menu;
     string? error;
     bool loaded;
@@ -339,6 +343,7 @@ else if (loaded)
         {
             await action();
             Snack.Add(success, Severity.Success);
+            await ReloadSharesAsync(); // a shared folder that was renamed or moved took its share with it
             await Show(place, showPath);
         }
         catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); }
@@ -376,27 +381,39 @@ else if (loaded)
         var dialog = await Dialogs.ShowAsync<FolderPickerDialog>(copy ? L["Copy"] : L["Move"], parameters, SmallOptions);
         if (await dialog.Result is not { Canceled: false, Data: FolderPick(var destLocation, var dest) }) return;
         var parent = NasOperations.ParentOf(n.Path);
-        if (destLocation != sh) // autre partage ou autre disque : le nom reste, la vue reste sur la source
-        {
-            var f = n.IsFile;
-            var p = n.Path;
-            var nm = n.Name;
-            await Run(() => Ops.TransferFolderAsync(sh, p, destLocation, dest, nm, f, copy),
-                copy ? L["Copied to {0}.", Place(destLocation) + (dest.Length > 0 ? "/" + dest : "")] : L["Moved to {0}.", Place(destLocation) + (dest.Length > 0 ? "/" + dest : "")],
-                sh, copy ? p : parent);
-            return;
-        }
-        if (dest == parent && !copy) return; // déjà là
-        var name = n.Name;
-        if (dest == parent) // copier au même endroit : il faut un autre nom (« a - copie.txt » pour un fichier)
-        {
-            var dot = n.IsFile ? n.Name.LastIndexOf('.') : -1;
-            name = dot > 0 ? L["{0} - copy", n.Name[..dot]] + n.Name[dot..] : L["{0} - copy", n.Name];
-        }
         var path = n.Path;
         var file = n.IsFile;
-        await Run(() => copy ? Ops.CopyFolderAsync(sh, path, dest, name, file) : Ops.MoveFolderAsync(sh, path, dest, name, file),
-            copy ? (file ? L["File copied."] : L["Folder copied."]) : (file ? L["File moved."] : L["Folder moved."]), sh, Join(dest, name));
+        var name = n.Name; // to another location, the name stays
+        if (destLocation == sh && dest == parent)
+        {
+            if (!copy) return; // already there
+            // A copy next to the original needs another name (“a - copy.txt” for a file).
+            var dot = file ? name.LastIndexOf('.') : -1;
+            name = dot > 0 ? L["{0} - copy", name[..dot]] + name[dot..] : L["{0} - copy", name];
+        }
+        if (destLocation == sh && !copy) // a move inside the location is a rename: immediate
+        {
+            await Run(() => Ops.MoveFolderAsync(sh, path, dest, name, file), file ? L["File moved."] : L["Folder moved."], sh, Join(dest, name));
+            return;
+        }
+        try
+        {
+            await Jobs.StartAsync(new FileJobRow { Move = !copy, Location = sh, Path = path, DestLocation = destLocation, DestParent = dest, NewName = name, IsFile = file, Actor = await Ops.ActorAsync() });
+            if (jobsPanel is not null) await jobsPanel.RefreshAsync();
+        }
+        catch (AgentException e) { Snack.Add(L.Translate(e.Message), Severity.Error); }
+        catch (HttpRequestException) { Snack.Add(L["Agent unreachable."], Severity.Error); }
+    }
+
+    /// <summary>A location as shown to the user: “/share”, or the path of a disk.</summary>
+    string LocationLabel(string location) => Place(location);
+
+    /// <summary>A background job ended: the tree shows the result.</summary>
+    async Task JobFinished(FileJobRow job)
+    {
+        await ReloadSharesAsync();
+        if (selected is not null) await Show(selected.Place, selected.Path);
+        StateHasChanged();
     }
 
     async Task Delete(Node? n)
