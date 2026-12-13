@@ -9,12 +9,14 @@ using MudBlazor.Services;
 using Nas.Contracts;
 using Nas.Web;
 using Nas.Web.Alerting;
+using Nas.Web.Api;
 using Nas.Web.Auth;
 using Nas.Web.Components;
 using Nas.Web.Data;
 using Nas.Web.Localization;
 
 var b = WebApplication.CreateBuilder(args);
+ApiHost.Listen(b); // the API of the mobile app, on its own port
 // The default limit (32 KB) would drop the connection when saving a long script pasted into the editor.
 b.Services.AddRazorComponents().AddInteractiveServerComponents().AddHubOptions(o => o.MaximumReceiveMessageSize = 256 * 1024);
 b.Services.AddMudServices();
@@ -50,7 +52,9 @@ b.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
                 await ctx.HttpContext.SignOutAsync();
             }
         };
-    });
+    })
+    .AddScheme<AuthenticationSchemeOptions, ApiTokenHandler>(ApiTokenHandler.SchemeName, null);
+b.Services.AddScoped<ApiTokens>();
 b.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 b.Services.AddCascadingAuthenticationState();
 b.Services.AddScoped<AuthenticationStateProvider, AdminRevalidatingStateProvider>();
@@ -114,11 +118,13 @@ var localization = new RequestLocalizationOptions
 };
 localization.RequestCultureProviders.Insert(0, new CookieRequestCultureProvider { CookieName = Loc.Cookie });
 app.UseRequestLocalization(localization);
+ApiHost.Separate(app);
 
 app.UseWebSockets();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+FileApi.Map(app);
 app.MapStaticAssets().AllowAnonymous(); // feuilles de style et scripts : nécessaires à la page de connexion
 app.MapGet("/wallpaper", (WallpaperStore store) => store.Current() is { } c ? Results.File(c.Path, c.ContentType) : Results.NotFound());
 

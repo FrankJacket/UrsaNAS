@@ -1151,6 +1151,8 @@ public static class French
         ["Folder renamed"] = "Dossier renommé",
         ["Folder moved"] = "Dossier déplacé",
         ["A shared folder can only be moved to a volume."] = "Un dossier partagé ne peut être déplacé que vers un volume.",
+        ["Unknown location."] = "Emplacement inconnu.",
+        ["Nothing is selected."] = "Rien n'est sélectionné.",
         ["Share “{0}” is being moved. Wait for the move to finish."] = "Le partage « {0} » est en cours de déplacement. Attends la fin du déplacement.",
         ["Read-only during the move: {0}"] = "En lecture seule pendant le déplacement : {0}",
         ["Applying permissions…"] = "Application des permissions…",

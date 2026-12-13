@@ -259,7 +259,7 @@ cp -rf "$SRC"/Nas.Web/. /opt/ursanas/web/
 # ursanas-web tourne sous l'utilisateur dédié "ursanas", il doit pouvoir lire chaque fichier (dont libhostfxr.so).
 chmod -R a+rX /opt/ursanas/agent /opt/ursanas/web
 chmod 755 /opt/ursanas/agent/Nas.Agent /opt/ursanas/web/Nas.Web
-[ ! -f "$SRC/VERSION" ] || cp -f "$SRC/VERSION" /opt/ursanas/VERSION
+[ ! -f "$SRC/VERSION" ] || { cp -f "$SRC/VERSION" /opt/ursanas/VERSION; chmod 644 /opt/ursanas/VERSION; }  # the interface reads it too
 [ ! -f "$SRC/update-apply.sh" ] || { cp -f "$SRC/update-apply.sh" /opt/ursanas/update-apply.sh; chmod 755 /opt/ursanas/update-apply.sh; }
 cp -f "$SRC"/ursanas-agent.service "$SRC"/ursanas-web.service /etc/systemd/system/
 
@@ -278,6 +278,7 @@ if systemctl is-active --quiet ursanas-agent && systemctl is-active --quiet ursa
   IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   VER=; [ ! -f /opt/ursanas/VERSION ] || VER=" $(cat /opt/ursanas/VERSION)"
   printf '\nUrsaNAS%s is running.\nOpen  http://%s:8080  in a browser and create the first administrator.\n' "$VER" "${IP:-<this-machine>}"
+  printf 'API for the mobile app: http://%s:32080 (local network or VPN only).\n' "${IP:-<this-machine>}"
 else
   echo "UrsaNAS did not start. Look at:  journalctl -u ursanas-agent -u ursanas-web -n 50" >&2
   exit 1

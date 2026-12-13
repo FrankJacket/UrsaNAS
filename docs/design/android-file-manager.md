@@ -1,6 +1,6 @@
 # UrsaNAS File Manager for Android — design document
 
-Status: **approved** (2026-12-13), not implemented yet.
+Status: **approved** (2026-12-13). Steps 1 and 2 are implemented; the security section was simplified when step 2 started.
 
 ## 1. Goal and scope
 
@@ -12,7 +12,7 @@ An Android app to manage the files of the NAS:
 
 Out of scope for version 1: thumbnails and previews, streaming, photo sync, offline access, permission (ACL) management, iOS, and the administration features (containers, VMs, alerts, scheduled tasks).
 
-## 2. What exists today
+## 2. Starting point (before step 1)
 
 | Topic | Current state |
 |---|---|
@@ -34,46 +34,48 @@ A copy or move is today **a single synchronous request**:
 ## 3. Architecture
 
 ```
-Android app ── HTTPS 8443, token ──> Nas.Web  /api/v1 ── Unix socket ──> Nas.Agent ── disks
+Android app ── HTTP 32080, token ──> Nas.Web  /api/v1 ── Unix socket ──> Nas.Agent ── disks
 Browser     ── HTTP 8080, cookie ──> Nas.Web  (unchanged)
 ```
 
 - The agent stays unreachable from the network.
-- The API reuses `NasOperations`. Its dependency on `AuthenticationStateProvider` is replaced by a small "current user" abstraction, so the audit log also names the user of the app.
+- The API reuses the services of the pages (`NasOperations`, `FileJobCoordinator`), so rules, permissions, shares and the audit log apply to the app too.
+- Port 32080 serves only the API, and the API answers only there. `Api:Port` changes it; 0 turns the API off. If the port is taken, the interface still starts, without the API.
 - Contracts stay in `Nas.Contracts`, shared with the app.
 
 ## 4. Security
 
-- **HTTPS**: a second endpoint on port 8443 with a self-signed certificate created at installation. The API refuses HTTP.
-- **Pairing**: the web interface shows a QR code holding the address, the SHA-256 fingerprint of the certificate and a single-use code (valid 5 minutes). From then on the app only accepts that certificate.
-- **Tokens**: 256 random bits, one per device. Only the hash is kept in SQLite. The app stores the token in the Android Keystore.
-- **Revocation**: a "Devices" page in the web interface. A password change or the loss of the administrator role also invalidates the token.
-- **Attempts**: reuse `LoginThrottle`.
-- **Paths**: every read or write stays under the root of the location. Symbolic links are not followed. Tests cover these cases, since the agent runs with full privileges.
-- **Away from home**: through a VPN. No port open to the Internet.
+- **HTTP, on the local network only**: the password at sign-in and the token travel in clear text, as they already do for the web interface. Away from home: through a VPN. No port open to the Internet.
+- **Sign-in**: address of the NAS, user name and password. Administrators only.
+- **Tokens**: 256 random bits, one per device name. Only the hash is kept in SQLite. The app stores the token, never the password.
+- **Revocation**: a password change or the loss of the administrator role invalidates the tokens; signing out removes the one of the device.
+- **Attempts**: `LoginThrottle`, shared with the web sign-in.
+- **Paths**: only the locations listed by the API can be named; every read or write stays under them. Symbolic links are not followed.
 
 ## 5. API (`/api/v1`)
 
-| Method and path | Purpose |
-|---|---|
-| `GET /info` | NAS and API versions |
-| `POST /pair` | exchange the pairing code for a token |
-| `DELETE /session` | forget this device |
-| `GET /locations` | volumes, shares, disks |
-| `GET /items?location=&path=` | content of a folder |
-| `POST /folders` | create a folder |
-| `POST /items/rename` | rename |
-| `DELETE /items` | delete |
-| `POST /jobs` | copy or move one or more items |
-| `GET /jobs`, `GET /jobs/{id}` | progress and result |
-| `DELETE /jobs/{id}` | cancel, or remove a finished job from the list |
-| `GET /content?location=&path=` | download, with `Range` to resume |
-| `POST /uploads` | announce an upload (name, size, destination) |
-| `PUT /uploads/{id}` | send a chunk (`Content-Range`) |
-| `GET /uploads/{id}` | bytes already received, to resume |
-| `POST /uploads/{id}/commit` | publish the file |
+Every call but `GET /info` and `POST /session` needs `Authorization: Bearer <token>`.
 
-Errors reuse the existing translated messages (`Msg`), following `Accept-Language`.
+| Method and path | Purpose | Step |
+|---|---|---|
+| `GET /info` | NAS and API versions | 2 |
+| `POST /session` | sign in: name, password, device name; returns a token | 2 |
+| `DELETE /session` | forget this device | 2 |
+| `GET /locations` | volumes and mounted remote storages | 2 |
+| `GET /items?location=&path=` | content of a folder | 2 |
+| `POST /folders` | create a folder | 2 |
+| `POST /items/rename` | rename | 2 |
+| `DELETE /items?location=&path=&file=` | delete | 2 |
+| `POST /jobs` | copy or move one or more items | 2 |
+| `GET /jobs`, `GET /jobs/{id}` | progress and result | 2 |
+| `DELETE /jobs/{id}` | cancel, or remove a finished job from the list | 2 |
+| `GET /content?location=&path=` | download, with `Range` to resume | 4 |
+| `POST /uploads` | announce an upload (name, size, destination) | 5 |
+| `PUT /uploads/{id}` | send a chunk (`Content-Range`) | 5 |
+| `GET /uploads/{id}` | bytes already received, to resume | 5 |
+| `POST /uploads/{id}/commit` | publish the file | 5 |
+
+Errors are `{"error": "…"}`, translated following `Accept-Language`.
 
 ## 6. Background jobs
 
@@ -100,15 +102,15 @@ Errors reuse the existing translated messages (`Msg`), following `Accept-Languag
 
 **Language**: English is the primary language of the interface, with a French translation, as in the web interface.
 
-**Screens**: pairing; locations; folder content (sorting, multiple selection); destination picker; jobs and transfers; settings (device, download folder).
+**Screens**: sign-in; locations; folder content (sorting, multiple selection); destination picker; jobs and transfers; settings (device, download folder).
 
 **Background transfers**: an Android foreground service with a notification. This code is Android specific. The duration limits of recent Android versions are to be validated by a prototype at the start of step 5.
 
-**Permissions requested**: network, notifications, camera (QR code). File access goes through the Android file picker, without a global storage permission.
+**Permissions requested**: network (clear-text HTTP must be allowed in the manifest), notifications. File access goes through the Android file picker, without a global storage permission.
 
 ## 9. Deployment
 
-**NAS**: with `deploy.ps1` and the release package, as today. The certificate is created at first start if missing and kept on updates. It must be part of the configuration backup, otherwise a reinstallation forces every device to be paired again.
+**NAS**: with `deploy.ps1` and the release package, as today. Nothing to configure; after a reinstallation the devices sign in again.
 
 **Android**:
 
@@ -126,8 +128,8 @@ Each step is usable and ends with tests on the test VMs.
 | # | Content | Accepted when |
 |---|---|---|
 | 1 | Background copy jobs (agent and web interface) | a large copy shows its progress, can be cancelled, and the rest of the interface still responds |
-| 2 | HTTPS, pairing, "Devices" page, browsing and operations API | calls succeed with a token and fail without one, or after revocation |
-| 3 | App: pair, browse, create, rename, delete, copy, move | the basic needs work on a phone |
+| 2 | Sign-in with tokens, browsing and operations API | calls succeed with a token and fail without one, or after revocation |
+| 3 | App: sign in, browse, create, rename, delete, copy, move | the basic needs work on a phone |
 | 4 | Download and open | a large file resumes after an interruption |
 | 5 | Upload, *Share* button, background | an upload continues with the screen off; the file permissions are correct |
 
@@ -139,6 +141,6 @@ Step 1 is useful even if the app is never built.
 |---|---|
 | A | .NET MAUI Blazor Hybrid |
 | B | Administrators only, like the web interface |
-| C | HTTPS on 8443 for the API; the web interface stays on HTTP |
+| C | HTTP on port 32080 for the API (replaces HTTPS on 8443 with a self-signed certificate and QR pairing); the web interface stays on 8080 |
 | D | Same repository, separate solution |
 | E | Do step 1 alone first, then reassess |

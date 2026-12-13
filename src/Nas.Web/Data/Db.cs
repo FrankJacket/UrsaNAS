@@ -70,6 +70,7 @@ public class Db
             DestLocation TEXT NOT NULL, DestParent TEXT NOT NULL, NewName TEXT NOT NULL, IsFile INTEGER NOT NULL, Actor TEXT NOT NULL,
             CreatedUtc TEXT NOT NULL, EndedUtc TEXT NULL, Status TEXT NULL, Message TEXT NULL); -- background copies and moves
         """);
+        c.Execute("CREATE TABLE IF NOT EXISTS ApiTokens(Hash TEXT PRIMARY KEY, User TEXT NOT NULL, Stamp TEXT NOT NULL, Device TEXT NOT NULL, CreatedUtc TEXT NOT NULL); -- devices signed in through the API");
         AddColumn(c, "FileJobs", "LockedShares", "TEXT NOT NULL DEFAULT ''"); // shares kept read-only while their folder is moved
         AddColumn(c, "ScheduledTasks", "Script", "TEXT NOT NULL DEFAULT ''"); // “script” tasks: the Bash text
         AddColumn(c, "ScheduledTasks", "RunAs", "TEXT NOT NULL DEFAULT ''"); // the account that runs it
