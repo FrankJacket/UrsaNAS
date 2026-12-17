@@ -291,6 +291,19 @@ public class Repo(Db db)
         tx.Commit();
     }
 
+    public async Task<bool> GetApiEnabledAsync()
+    {
+        using var c = db.Open();
+        return await c.ExecuteScalarAsync<string?>("SELECT Value FROM Settings WHERE Name=@n", new { n = Nas.Web.Api.ApiHost.SettingName }) == "1";
+    }
+
+    public async Task SetApiEnabledAsync(bool enabled)
+    {
+        using var c = db.Open();
+        await c.ExecuteAsync("INSERT INTO Settings(Name,Value) VALUES(@n,@v) ON CONFLICT(Name) DO UPDATE SET Value=@v",
+            new { n = Nas.Web.Api.ApiHost.SettingName, v = enabled ? "1" : "0" });
+    }
+
     public async Task<FtpSettings> GetFtpSettingsAsync()
     {
         using var c = db.Open();

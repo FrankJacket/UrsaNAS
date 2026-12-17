@@ -37,6 +37,15 @@ public class UpdateOperations(AgentClient agent, Repo repo, AuthenticationStateP
         await repo.AuditAsync(actor, "Date and time settings changed", detail);
     }
 
+    public Task<bool> GetApiEnabledAsync() => repo.GetApiEnabledAsync();
+
+    /// <summary>Saves the setting; the caller restarts the interface, since the port is only opened at start.</summary>
+    public async Task SetApiEnabledAsync(bool enabled)
+    {
+        await repo.SetApiEnabledAsync(enabled);
+        await repo.AuditAsync(await ActorAsync(), enabled ? "Mobile app API enabled" : "Mobile app API disabled", "");
+    }
+
     public async Task SetSshAsync(bool enabled)
     {
         var actor = await ActorAsync();

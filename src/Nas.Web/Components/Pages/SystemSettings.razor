@@ -5,6 +5,8 @@
 @inject ISnackbar Snack
 @inject IDialogService Dialogs
 @inject IJSRuntime JS
+@inject IConfiguration Config
+@inject IHostApplicationLifetime Lifetime
 
 @if (!InWindow) { <MudText Typo="Typo.h4" Class="mb-4">@L["System settings"]</MudText> }
 
@@ -323,6 +325,17 @@
             </MudPaper>
         }
     }
+    else if (section == "api")
+    {
+        <MudText Typo="Typo.h5" Class="mb-2">@L["Mobile app API"]</MudText>
+        <MudPaper Class="pa-4" Style="max-width:620px">
+            <MudText Typo="Typo.body2" Class="mb-2">@L["The API lets the UrsaNAS mobile app manage files. It listens on its own port, in plain HTTP: enable it only on a trusted local network or behind a VPN."]</MudText>
+            <MudSwitch T="bool" Value="apiEnabled" ValueChanged="SetApi" Label="@L["Enable the mobile app API"]" Color="Color.Primary" Disabled="apiBusy" />
+            <MudChip T="string" Size="Size.Small" Color="@(Nas.Web.Api.ApiHost.Listening ? Color.Success : Color.Default)">
+                @(Nas.Web.Api.ApiHost.Listening ? L["Listening on port {0}", Nas.Web.Api.ApiHost.Port(Config)] : L["Off"])
+            </MudChip>
+        </MudPaper>
+    }
     else if (section == "backup")
     {
 
@@ -391,6 +404,7 @@
         ("scheduling", L["Scheduling"], Icons.Material.Filled.Schedule),
         ("datetime", L["Date and time"], Icons.Material.Filled.AccessTime),
         ("ssh", L["Remote access"], Icons.Material.Filled.Terminal),
+        ("api", L["Mobile app API"], Icons.Material.Filled.PhoneAndroid),
         ("backup", L["Configuration backup"], Icons.Material.Filled.Backup),
     ];
 
@@ -406,6 +420,9 @@
     SshStatus? ssh;
     bool sshBusy;
     string? sshError;
+
+    // Mobile app API
+    bool apiEnabled, apiBusy;
 
     // Sauvegarde de configuration : le mot de passe ne part au serveur que dans le corps de la requête de téléchargement, jamais dans l'URL.
     bool protectZip, backupBusy;
@@ -490,6 +507,7 @@
 
         await LoadTimeAsync();
         await LoadSshAsync();
+        apiEnabled = await Ops.GetApiEnabledAsync();
     }
 
     async Task LoadTimeAsync()
@@ -546,6 +564,21 @@
         catch (HttpRequestException) { sshError = L["Agent unreachable."]; }
         await LoadSshAsync();
         sshBusy = false;
+    }
+
+    async Task SetApi(bool enabled)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(enabled ? L["Enable the API?"] : L["Disable the API?"],
+            enabled ? L["The interface restarts to open the API port. You will be signed out for a few seconds."]
+                    : L["The mobile app will stop working, and its tokens are kept. The interface restarts to close the API port."],
+            yesText: enabled ? L["Enable"] : L["Disable"], cancelText: L["Cancel"]);
+        if (ok != true) return;
+        apiBusy = true;
+        await Ops.SetApiEnabledAsync(enabled);
+        apiEnabled = enabled;
+        Snack.Add(L["The interface is restarting…"], Severity.Info);
+        await Task.Delay(1000); // lets the page receive the message before the circuit closes
+        Nas.Web.Api.ApiHost.Restart(Lifetime);
     }
 
     async Task SaveSchedule()

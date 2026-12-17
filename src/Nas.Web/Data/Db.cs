@@ -7,12 +7,14 @@ public class Db
 {
     readonly string _cs;
     public string DataDir { get; }
+    public string DbFile { get; }
 
     public Db(IConfiguration cfg)
     {
         DataDir = Path.GetFullPath(cfg["DataDir"] ?? "data");
         Directory.CreateDirectory(DataDir);
-        _cs = $"Data Source={Path.Combine(DataDir, "ursanas.db")}";
+        DbFile = Path.Combine(DataDir, "ursanas.db");
+        _cs = $"Data Source={DbFile}";
     }
 
     public SqliteConnection Open()

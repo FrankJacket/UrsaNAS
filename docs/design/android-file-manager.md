@@ -40,7 +40,7 @@ Browser     ── HTTP 8080, cookie ──> Nas.Web  (unchanged)
 
 - The agent stays unreachable from the network.
 - The API reuses the services of the pages (`NasOperations`, `FileJobCoordinator`), so rules, permissions, shares and the audit log apply to the app too.
-- Port 32080 serves only the API, and the API answers only there. `Api:Port` changes it; 0 turns the API off. If the port is taken, the interface still starts, without the API.
+- Port 32080 serves only the API, and the API answers only there. `Api:Port` changes it; 0 turns the API off. The API is **off by default**: an administrator turns it on in System settings > Mobile app API (setting `api.enabled`, read at start). The port is only opened at start, so changing the setting restarts the interface (exit code 1, restarted by systemd). Tokens are kept while the API is off. If the port is taken, the interface still starts, without the API.
 - Contracts stay in `Nas.Contracts`, shared with the app.
 
 ## 4. Security

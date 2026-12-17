@@ -278,7 +278,7 @@ if systemctl is-active --quiet ursanas-agent && systemctl is-active --quiet ursa
   IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   VER=; [ ! -f /opt/ursanas/VERSION ] || VER=" $(cat /opt/ursanas/VERSION)"
   printf '\nUrsaNAS%s is running.\nOpen  http://%s:8080  in a browser and create the first administrator.\n' "$VER" "${IP:-<this-machine>}"
-  printf 'API for the mobile app: http://%s:32080 (local network or VPN only).\n' "${IP:-<this-machine>}"
+  printf 'The API of the mobile app is off; turn it on in System settings > Mobile app API.\n'
 else
   echo "UrsaNAS did not start. Look at:  journalctl -u ursanas-agent -u ursanas-web -n 50" >&2
   exit 1

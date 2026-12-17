@@ -61,6 +61,21 @@ public class ApiTests : IDisposable
         Assert.NotNull(await _tokens.AuthenticateAsync(second));
     }
 
+    [Fact]
+    public async Task The_API_is_off_unless_the_setting_says_so()
+    {
+        var db = new Db(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["DataDir"] = _dir }).Build());
+        var repo = new Repo(db);
+        Assert.False(ApiHost.IsEnabled(Path.Combine(_dir, "missing.db")));
+        Assert.False(ApiHost.IsEnabled(db.DbFile));
+        Assert.False(await repo.GetApiEnabledAsync());
+        await repo.SetApiEnabledAsync(true);
+        Assert.True(ApiHost.IsEnabled(db.DbFile));
+        Assert.True(await repo.GetApiEnabledAsync());
+        await repo.SetApiEnabledAsync(false);
+        Assert.False(ApiHost.IsEnabled(db.DbFile));
+    }
+
     [Theory]
     [InlineData(32080, "/api/v1/info", true)]
     [InlineData(32080, "/", false)]
